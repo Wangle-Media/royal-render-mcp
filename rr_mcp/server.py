@@ -1,0 +1,140 @@
+"""Royal Render MCP server (stdio).
+
+Exposes the render farm as MCP tools: query jobs/clients, control jobs and nodes,
+and submit new render jobs. Every RR call is serialized through a single process-wide
+lock (see :mod:`rr_mcp.rr_client`).
+"""
+
+from typing import Optional
+
+from mcp.server.fastmcp import FastMCP
+
+from . import clients as _clients
+from . import jobs as _jobs
+from . import submit as _submit
+from .rr_client import get_client
+
+mcp = FastMCP("royal-render")
+
+
+# --------------------------------------------------------------------------- reads
+@mcp.tool()
+def list_jobs(
+    user: str = "",
+    project: str = "",
+    scene_contains: str = "",
+    status: str = "all",
+    limit: int = 50,
+) -> dict:
+    """List jobs in the Royal Render queue.
+
+    status: one of all | rendering | finished | disabled | idle | waiting.
+    Filtering by user/project/scene_contains reduces load on large queues.
+    """
+    return _jobs.list_jobs(get_client(), user, project, scene_contains, status, limit)
+
+
+@mcp.tool()
+def get_job(job_id: str) -> dict:
+    """Get full details for a single job by its RR short id (e.g. '{85Ob}')."""
+    return _jobs.get_job(get_client(), job_id)
+
+
+@mcp.tool()
+def list_clients(include_threads: bool = True) -> dict:
+    """List all render nodes (clients) with hardware, status and per-thread activity."""
+    return _clients.list_clients(get_client(), include_threads)
+
+
+@mcp.tool()
+def farm_status() -> dict:
+    """One-glance farm summary: nodes online, threads rendering, cores, average CPU."""
+    return _clients.farm_status(get_client())
+
+
+# ------------------------------------------------------------------------ job control
+@mcp.tool()
+def job_command(job_ids: list[str], action: str, confirm: bool = False) -> dict:
+    """Send a command to one or more jobs.
+
+    action: enable | disable | restart | clear_errors | approve | disapprove
+    Destructive (require confirm=true): delete | abort | reset_delete_frames.
+    Without confirm, destructive actions return a preview of what would be affected.
+    """
+    return _jobs.job_command(get_client(), job_ids, action, confirm)
+
+
+@mcp.tool()
+def set_job_settings(
+    job_ids: list[str],
+    priority: Optional[int] = None,
+    seq_start: Optional[int] = None,
+    seq_end: Optional[int] = None,
+    seq_step: Optional[int] = None,
+    division: Optional[str] = None,
+) -> dict:
+    """Modify settings (priority, frame range, division) for one or more jobs."""
+    return _jobs.set_job_settings(
+        get_client(), job_ids, priority, seq_start, seq_end, seq_step, division
+    )
+
+
+# --------------------------------------------------------------------- client control
+@mcp.tool()
+def client_command(client_names: list[str], action: str, confirm: bool = False) -> dict:
+    """Send a command to one or more render nodes.
+
+    action: enable | disable | reload_config | wake
+    Disruptive (require confirm=true): restart_client | reboot | shutdown.
+    """
+    return _clients.client_command(get_client(), client_names, action, confirm)
+
+
+# --------------------------------------------------------------------------- submission
+@mcp.tool()
+def submit_job(
+    scene_file: str,
+    app: str,
+    app_version: str = "",
+    renderer: str = "",
+    layer: str = "",
+    image_output: str = "",
+    seq_start: int = 1,
+    seq_end: int = 1,
+    seq_step: int = 1,
+    priority: Optional[int] = None,
+    division: str = "",
+    extra_vars: Optional[dict] = None,
+    dry_run: bool = False,
+) -> dict:
+    """Submit a new render job to the farm.
+
+    app is the RR render-app name ("Maya", "Houdini", "Nuke", "Blender", or
+    "Execute" for a command line). Set dry_run=true to export the job as XML
+    without submitting (useful for testing).
+    """
+    return _submit.submit_job(
+        get_client(), scene_file, app, app_version, renderer, layer, image_output,
+        seq_start, seq_end, seq_step, priority, division, extra_vars, dry_run,
+    )
+
+
+def selftest():
+    """Connect and print farm/queue counts. Run: python -m rr_mcp --selftest"""
+    import json
+
+    client = get_client()
+    jobs = _jobs.list_jobs(client, limit=1)
+    farm = _clients.farm_status(client)
+    print(
+        json.dumps(
+            {
+                "connected": True,
+                "jobs_in_queue": jobs["total_in_queue"],
+                "clients_total": farm["clients_total"],
+                "clients_enabled": farm["clients_enabled"],
+                "threads_rendering": farm["threads_rendering"],
+            },
+            indent=2,
+        )
+    )

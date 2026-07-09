@@ -1,0 +1,120 @@
+# Royal Render MCP Server
+
+An [MCP](https://modelcontextprotocol.io) server that lets an AI assistant (Claude
+Code, Claude Desktop, etc.) monitor and drive a [Royal Render](https://www.royalrender.de)
+render farm — query the queue, control jobs and render nodes, and submit new jobs —
+through natural language.
+
+It wraps Royal Render's official Python API (`libpyRR`) and exposes it as MCP tools
+over stdio.
+
+## Requirements
+
+- **Royal Render 9.x installed and configured** on the machine running the server
+  (the `RR_ROOT` environment variable must be set by `rrWorkstationInstaller`).
+- **Python 3.11** — `libpyRR` is a version-locked native module; this build targets
+  the `libpyRR311` binary that ships with RR 9.1.
+- Network access to your `rrServer`.
+
+## Install
+
+Create the virtualenv on a **local disk**, not on a Dropbox/network share — pip into
+a synced folder is extremely slow and pollutes Dropbox with thousands of files.
+
+```bash
+py -3.11 -m venv C:\Users\<you>\venvs\rr-mcp
+C:\Users\<you>\venvs\rr-mcp\Scripts\python -m pip install -e "E:\path\to\royal-render-mcp"
+```
+
+## Verify
+
+```bash
+C:\Users\<you>\venvs\rr-mcp\Scripts\python -m rr_mcp --selftest
+```
+
+Expected output (numbers reflect your farm):
+
+```json
+{
+  "connected": true,
+  "jobs_in_queue": 312,
+  "clients_total": 7,
+  "clients_enabled": 7,
+  "threads_rendering": 0
+}
+```
+
+> The **first** connection copies RR's native modules to `%TEMP%\rrbin64_py`
+> (~60 seconds). Subsequent runs are fast.
+
+## Configure your MCP client
+
+### Claude Code
+
+```bash
+claude mcp add royal-render -- C:\Users\<you>\venvs\rr-mcp\Scripts\python.exe -m rr_mcp
+```
+
+### Claude Desktop (`claude_desktop_config.json`)
+
+```json
+{
+  "mcpServers": {
+    "royal-render": {
+      "command": "C:\\Users\\<you>\\venvs\\rr-mcp\\Scripts\\python.exe",
+      "args": ["-m", "rr_mcp"]
+    }
+  }
+}
+```
+
+## Authentication
+
+By default the server connects anonymously (demo mode), which works from inside your
+studio network. If your `rrServer` requires authentication (rrConfig → rrLogin), set:
+
+```
+RR_USER=<username>
+RR_PASSWORD=<password>
+```
+
+## Tools
+
+| Tool | Purpose |
+| --- | --- |
+| `list_jobs` | List/filter the queue by user, project, scene, or status |
+| `get_job` | Full details for one job (by RR short id, e.g. `{85Ob}`) |
+| `list_clients` | All render nodes: hardware, status, per-thread activity |
+| `farm_status` | One-glance summary: nodes online, threads rendering, cores, CPU |
+| `job_command` | `enable`/`disable`/`restart`/`clear_errors`/`approve`/`disapprove` and (confirm-gated) `delete`/`abort`/`reset_delete_frames` |
+| `set_job_settings` | Change priority, frame range, or division |
+| `client_command` | `enable`/`disable`/`reload_config`/`wake` and (confirm-gated) `restart_client`/`reboot`/`shutdown` |
+| `submit_job` | Submit a new render job (Maya/Houdini/Nuke/Blender/Execute); `dry_run` exports XML instead |
+
+### Safety: confirm-token pattern
+
+Destructive tools refuse to run unless called with `confirm=true`. Without it they
+return a **preview** listing exactly which jobs/nodes *would* be affected, so the
+assistant must consciously opt in before anything is deleted, aborted, or rebooted.
+
+## Architecture
+
+```
+rr_mcp/
+  server.py      FastMCP app + @mcp.tool definitions (stdio)
+  rr_client.py   connection wrapper: sys.path bootstrap, single global lock, reconnect
+  jobs.py        list / get / command / modify job logic
+  clients.py     client list + commands + farm aggregation
+  submit.py      new-job submission (follows RR SDK submit_job.py)
+  serialize.py   native RR objects -> JSON-safe dicts
+  enums.py       friendly-name -> RR command/filter enum maps
+  rrmods.py      lazy, cached import of libpyRR / rrJob / rrSubmit
+```
+
+`libpyRR` is single-threaded and its `tcp` object reconnects per command, so every RR
+call is funnelled through one process-wide lock and the connection is dropped/rebuilt
+on error.
+
+## License
+
+MIT
