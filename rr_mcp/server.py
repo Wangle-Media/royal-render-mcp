@@ -41,6 +41,16 @@ def get_job(job_id: str) -> dict:
 
 
 @mcp.tool()
+def get_job_log(job_id: str, kind: str = "post", tail: int = 200, contains: str = "") -> dict:
+    """Read a job's RR render/script log (from rrJobdata\\<folder>\\log).
+
+    kind: 'post' (post-render/finished scripts — includes the previews stdout) or 'all'.
+    Use contains to filter lines (e.g. 'OIIO' or 'ffmpeg'), tail for the last N lines.
+    """
+    return _jobs.get_job_log(get_client(), job_id, kind, tail, contains)
+
+
+@mcp.tool()
 def list_clients(include_threads: bool = True) -> dict:
     """List all render nodes (clients) with hardware, status and per-thread activity."""
     return _clients.list_clients(get_client(), include_threads)
@@ -62,6 +72,15 @@ def job_command(job_ids: list[str], action: str, confirm: bool = False) -> dict:
     Without confirm, destructive actions return a preview of what would be affected.
     """
     return _jobs.job_command(get_client(), job_ids, action, confirm)
+
+
+@mcp.tool()
+def rerun_scripts(job_ids: list[str], kind: str = "post") -> dict:
+    """Re-run a finished job's post-render (kind='post') or finished (kind='finished')
+    scripts — e.g. to regenerate previews or A/B a post-script change. Re-runs ALL
+    scripts of that phase, so ShotGrid/publish steps run again too.
+    """
+    return _jobs.rerun_scripts(get_client(), job_ids, kind)
 
 
 @mcp.tool()

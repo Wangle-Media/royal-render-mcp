@@ -84,10 +84,12 @@ RR_PASSWORD=<password>
 | --- | --- |
 | `list_jobs` | List/filter the queue by user, project, scene, or status |
 | `get_job` | Full details for one job (by RR short id, e.g. `{85Ob}`) |
+| `get_job_log` | Read a job's render/script log (`rrJobdata\<folder>\log`) — e.g. `contains="OIIO"` for the previews colour/timing lines |
 | `list_clients` | All render nodes: hardware, status, per-thread activity |
 | `farm_status` | One-glance summary: nodes online, threads rendering, cores, CPU |
 | `job_command` | `enable`/`disable`/`restart`/`clear_errors`/`approve`/`disapprove` and (confirm-gated) `delete`/`abort`/`reset_delete_frames` |
 | `set_job_settings` | Change priority, frame range, or division |
+| `rerun_scripts` | Re-run a finished job's `post`/`finished` scripts (e.g. regenerate previews). Re-runs all scripts of that phase (incl. ShotGrid upload) |
 | `client_command` | `enable`/`disable`/`reload_config`/`wake` and (confirm-gated) `restart_client`/`reboot`/`shutdown` |
 | `submit_job` | Submit a new render job (Maya/Houdini/Nuke/Blender/Execute); `dry_run` exports XML instead |
 
