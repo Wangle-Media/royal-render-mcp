@@ -141,6 +141,20 @@ def submit_job(
 def selftest():
     """Connect and print farm/queue counts. Run: python -m rr_mcp --selftest"""
     import json
+    import os
+
+    from .rr_client import RRClient
+
+    # A UNC root that lost its prefix to JSON escaping must be repaired, and a
+    # correct one left alone. This shipped broken -- the config carried
+    # "\\server\\share" where JSON needs "\\\\server\\\\share", every tool failed
+    # with "SDK python folder not found", and the printed path looked almost
+    # right -- so the check runs before anything touches the network.
+    assert RRClient._repair_unc(r"\server\share\RR") == r"\\server\share\RR"
+    assert RRClient._repair_unc(r"\\server\share\RR") == r"\\server\share\RR"
+    assert RRClient._repair_unc("/opt/RR") == "/opt/RR"
+    assert RRClient._repair_unc(None) is None
+    assert RRClient._repair_unc("") == ""
 
     client = get_client()
     jobs = _jobs.list_jobs(client, limit=1)
@@ -149,6 +163,7 @@ def selftest():
         json.dumps(
             {
                 "connected": True,
+                "rr_root": os.environ.get("RR_ROOT"),
                 "jobs_in_queue": jobs["total_in_queue"],
                 "clients_total": farm["clients_total"],
                 "clients_enabled": farm["clients_enabled"],

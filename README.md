@@ -68,6 +68,23 @@ claude mcp add royal-render -- C:\Users\<you>\venvs\rr-mcp\Scripts\python.exe -m
 }
 ```
 
+### Setting `RR_ROOT` explicitly (UNC paths need FOUR backslashes)
+
+The server finds RR from the `RR_ROOT` environment variable, falling back to the
+Windows registry. If you set it in an MCP config, remember the file is JSON and a
+backslash is an escape character, so a UNC root needs **four** backslashes to
+survive decoding as two:
+
+```json
+"env": { "RR_ROOT": "\\\\\\\\server\\\\share\\\\RR" }
+```
+
+Written with two, it decodes to `\server\share\RR` and every tool fails with
+`RR SDK python folder not found` naming a path that looks almost correct. The
+server now repairs that case automatically and writes the corrected value back to
+the environment, but the config is better fixed at source. `--selftest` prints the
+`rr_root` it resolved, which is the quickest way to confirm.
+
 ## Authentication
 
 By default the server connects anonymously (demo mode), which works from inside your
