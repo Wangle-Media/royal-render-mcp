@@ -138,6 +138,11 @@ def job_command(job_ids: list[str], action: str, confirm: bool = False) -> dict:
     before concluding a command did not take. 'restart' resets the job into
     'First Check' and leaves it DISABLED (verified live); follow with 'enable'
     to run it again.
+
+    DELETING A JOB THAT IS RENDERING is not immediate: the call returns ok, the
+    job moves to a disabled-but-present state, and it only leaves the queue once
+    the node releases it (measured ~35s over several polls). Confirm a delete by
+    re-querying until the job is gone rather than trusting the ok.
     """
     return _jobs.job_command(get_client(), job_ids, action, confirm)
 
