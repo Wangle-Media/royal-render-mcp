@@ -61,9 +61,10 @@ def farm_status(client):
 def _resolve_client_indices(tcp, names):
     """Map client names to their position index in the current client list.
 
-    Case-insensitive: node names render as e.g. 'Ws-02-Rtx4080' but people type
-    them lowercase. Returns ``(idx, resolved, unresolved)`` — callers surface
-    ``unresolved`` rather than silently acting on the subset that matched.
+    Case-insensitive: node names are usually capitalised in the farm's own
+    listing but typed lowercase by people. Returns ``(idx, resolved,
+    unresolved)``; callers surface ``unresolved`` rather than silently acting on
+    the subset that matched.
     """
     wanted = {str(n).casefold(): str(n) for n in names}
     idx, resolved = [], []
