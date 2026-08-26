@@ -189,6 +189,19 @@ def client_command(client_names: list[str], action: str, confirm: bool = False) 
     return _clients.client_command(get_client(), client_names, action, confirm)
 
 
+@mcp.tool()
+def job_assignment(job_id: str) -> dict:
+    """Read which render nodes a job is actually allowed to run on.
+
+    READ-ONLY by necessity, not by choice: client assignment cannot be set
+    through this server's submission path (the XML exporter drops it) and there
+    is no assignment field on the settings object that job modification accepts.
+    Use this to check what a job submitted elsewhere is restricted to; change a
+    restriction in the farm's own control application.
+    """
+    return _clients.job_assignment(get_client(), job_id)
+
+
 # --------------------------------------------------------------------------- submission
 @mcp.tool()
 def submit_job(

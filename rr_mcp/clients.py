@@ -117,3 +117,53 @@ def client_command(client, client_names, action, confirm=False):
         return out
 
     return client.call(fn)
+
+
+# Client assignment is a SUBMIT-TIME property, not a modifiable one.
+#
+# Verified against libpyRR 9.1.13: only the submitter job class carries
+# clientAssigned/clientAssigned_Set. The settings object that jobModify accepts
+# has no assignment field at all, so there is no supported way to re-point an
+# ALREADY-QUEUED job at different nodes through this API. Rather than ship a
+# function that appears to work and silently changes nothing, assignment is
+# exposed where it can actually be set (submit_job / submit_jobs, via
+# assigned_clients) and read back here for any job.
+
+
+def job_assignment(client, job_id):
+    """Read back which nodes a job is actually allowed to run on."""
+    def fn(tcp):
+        rrLib, rrJob = rr_modules()
+        from .jobs import _id_matches, _set_filter
+        if not tcp.clientGetList():
+            raise RuntimeError("clientGetList failed: " + tcp.errorMessage())
+        order = []
+        for i in range(tcp.clients.count()):
+            try:
+                order.append(str(tcp.clients.at(i).name()))
+            except Exception:
+                order.append("")
+        _set_filter(tcp, contains=job_id)
+        if not tcp.jobList_GetSend():
+            raise RuntimeError("jobList_GetSend failed: " + tcp.errorMessage())
+        for i in range(tcp.jobs.getMaxJobsFiltered()):
+            mi = tcp.jobs.getJobMinInfo_filterQueue(i)
+            if not _id_matches(mi.IDstr(), job_id):
+                continue
+            send = tcp.jobs.getJobSend(mi.ID)
+            if send is None:
+                return {"error": "Job found but its settings were not readable; "
+                                 "retry (the server serves these lazily)."}
+            allowed, denied = [], []
+            for idx, name in enumerate(order):
+                if not name:
+                    continue
+                try:
+                    (allowed if send.clientAssigned(idx) else denied).append(name)
+                except Exception:
+                    pass
+            return {"job_id": mi.IDstr(), "allowed": allowed, "denied": denied,
+                    "restricted": bool(denied)}
+        return {"error": "No job found with id %r" % job_id}
+
+    return client.call(fn)

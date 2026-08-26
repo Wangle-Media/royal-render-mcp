@@ -110,6 +110,24 @@ def _build_job(rrJob, spec):
     return job
 
 
+# CLIENT ASSIGNMENT CANNOT BE SET THROUGH THIS SUBMISSION PATH. Measured, not
+# assumed, on libpyRR 9.1.13:
+#
+#   * the submitter job object accepts clientAssigned_Set and reads the value
+#     back correctly in memory, so the call LOOKS like it worked;
+#   * the XML exporter serializes no client-assignment element at all, with or
+#     without settings, so nothing reaches the file;
+#   * a job submitted that way arrives on the queue unrestricted (verified by
+#     reading its stored assignment back: all nodes allowed);
+#   * the submitter-parameter channel exposes no assignment option either.
+#
+# So the only place it could work is the direct submit API, which is itself
+# non-functional here (see the module docstring). A parameter that silently does
+# nothing is worse than an absent one: it would read as a working safety control
+# while the job ran anywhere. Assignment is therefore READ-ONLY in this server
+# (see clients.job_assignment) until a route is found that actually lands.
+
+
 def submit_job(
     client,
     scene_file,
@@ -230,7 +248,8 @@ def submit_job(
         # on the queue instead: filter by the scene's basename and keep jobs
         # submitted in the last few minutes. Deterministic, and it doubles as
         # confirmation that the job actually reached the server.
-        ids = _find_recent_ids(tcp, rrJob, scene)
+        ids = _find_recent_ids(
+            tcp, rrJob, str(spec.get("scene_file") or "").replace("\\", "/"))
         return {
             "status": "ok",
             "job_ids": ids,
@@ -293,7 +312,7 @@ def submit_jobs(client, jobs, dry_run=False):
         rrLib, rrJob = rr_modules()
         rr_submit_module()
 
-        built = [_build_job(rrJob, s) for s in specs]
+        built = [_build_job(rrJob, sp) for sp in specs]
         now = datetime.now()
         tag = "dryrun" if dry_run else "submit"
         xml_path = os.path.join(

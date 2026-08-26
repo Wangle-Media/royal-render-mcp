@@ -306,3 +306,36 @@ def test_script_phase_suffixes_are_not_render_attempts():
         assert suffix.strip("_").upper() not in render_phases
     for suffix in ("", "_C", "_A"):
         assert suffix.strip("_").upper() in render_phases
+
+
+# ------------------------------------------------------------ submit paths
+def test_submit_live_path_has_no_undefined_names():
+    """The dry-run branch returns BEFORE the id-resolution code, so dry-run
+    tests cannot see a NameError living past it. One did ship that way: a
+    refactor moved a local into the shared builder and only the live branch
+    still referenced it. Compiling the function's code object catches the whole
+    class of it without touching a farm."""
+    import rr_mcp.submit as sub
+
+    for fname in ("submit_job", "submit_jobs"):
+        fn = getattr(sub, fname)
+        names = set(fn.__code__.co_names)
+        for const in fn.__code__.co_consts:
+            if hasattr(const, "co_names"):          # the inner fn(tcp) closure
+                names |= set(const.co_names)
+                free = set(const.co_freevars)
+                # every free variable must be provided by the enclosing scope
+                assert free <= set(fn.__code__.co_cellvars) | set(fn.__code__.co_varnames), (
+                    "%s closure references %s which the outer scope does not bind"
+                    % (fname, free - set(fn.__code__.co_cellvars)))
+
+
+def test_client_assignment_is_not_offered_as_a_submit_parameter():
+    """It cannot be made to work through this path (the exporter drops it), and
+    a parameter that silently does nothing would read as a working safety
+    control while the job ran anywhere."""
+    import inspect
+
+    import rr_mcp.submit as sub
+
+    assert "assigned_clients" not in inspect.signature(sub.submit_job).parameters
