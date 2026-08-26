@@ -102,13 +102,16 @@ def set_job_settings(
     seq_step: Optional[int] = None,
     division: Optional[str] = None,
     max_clients: Optional[int] = None,
+    abort_lower_priority: Optional[bool] = None,
 ) -> dict:
     """Modify settings for one or more jobs: priority, frame range, division,
-    and max_clients (the 'maximum clients at a time' cap — set 1 to keep a job
-    on a single node)."""
+    max_clients (the 'maximum clients at a time' cap — set 1 to keep a job on a
+    single node), and abort_lower_priority ('abort jobs with lower priority' —
+    with a high priority this PREEMPTS running lower-priority jobs on the
+    clients this job can use; their in-flight frames re-render later)."""
     return _jobs.set_job_settings(
         get_client(), job_ids, priority, seq_start, seq_end, seq_step, division,
-        max_clients,
+        max_clients, abort_lower_priority,
     )
 
 

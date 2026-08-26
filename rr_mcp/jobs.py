@@ -136,7 +136,8 @@ def job_command(client, job_ids, action, confirm=False):
 
 
 def set_job_settings(client, job_ids, priority=None, seq_start=None, seq_end=None,
-                     seq_step=None, division=None, max_clients=None):
+                     seq_step=None, division=None, max_clients=None,
+                     abort_lower_priority=None):
     def fn(tcp):
         rrLib, rrJob = rr_modules()
         numeric, resolved, unresolved = _resolve_ids(tcp, job_ids)
@@ -166,6 +167,15 @@ def set_job_settings(client, job_ids, priority=None, seq_start=None, seq_end=Non
             values.rrParam_Set(pid, int(max_clients))
             flags.rrParam_Set(pid, 1)
             changed["max_clients"] = max_clients
+        if abort_lower_priority is not None:
+            # "Abort jobs with lower priority": boolean rrOption. Combined with a
+            # high priority this PREEMPTS running lower-priority jobs on the
+            # clients this job can use — their in-flight frames are aborted and
+            # re-rendered later.
+            oid = rrJob._RROptions.rroAbortLowJobs
+            values.rrOption_Set(oid, bool(abort_lower_priority))
+            flags.rrOption_Set(oid, True)
+            changed["abort_lower_priority"] = bool(abort_lower_priority)
 
         if not changed:
             return {"error": "No settings provided to change."}
