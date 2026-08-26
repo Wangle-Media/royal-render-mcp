@@ -74,6 +74,12 @@ def job_command(job_ids: list[str], action: str, confirm: bool = False) -> dict:
     action: enable | disable | restart | clear_errors | approve | disapprove
     Destructive (require confirm=true): delete | abort | reset_delete_frames.
     Without confirm, destructive actions return a preview of what would be affected.
+
+    Commands are applied server-side with a propagation delay (measured ~5-10s):
+    a read issued immediately after can still show the old state, so re-read
+    before concluding a command did not take. 'restart' resets the job into
+    'First Check' and leaves it DISABLED (verified live); follow with 'enable'
+    to run it again.
     """
     return _jobs.job_command(get_client(), job_ids, action, confirm)
 
