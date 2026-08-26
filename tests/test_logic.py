@@ -339,3 +339,59 @@ def test_client_assignment_is_not_offered_as_a_submit_parameter():
     import rr_mcp.submit as sub
 
     assert "assigned_clients" not in inspect.signature(sub.submit_job).parameters
+
+
+# ------------------------------------------------------------------ presets
+def test_version_scan_reads_folder_and_file_forms(tmp_path):
+    from rr_mcp import presets as P
+
+    (tmp_path / "shot_LGT_v001").mkdir()
+    (tmp_path / "shot_LGT_v003").mkdir()
+    (tmp_path / "shot_LGT_v007.mov").write_text("x")
+    (tmp_path / "unrelated_v999").mkdir()
+    assert P.scan_versions(str(tmp_path), "shot_LGT") == [1, 3, 7]
+
+
+def test_next_version_never_reuses_a_gap(tmp_path):
+    """A gap means a version was cleaned up. Reusing the number would mix two
+    different renders under one name."""
+    from rr_mcp import presets as P
+
+    (tmp_path / "s_v001").mkdir()
+    (tmp_path / "s_v004").mkdir()          # v002/v003 removed
+    assert P.next_version(str(tmp_path), "s") == "005"
+
+
+def test_first_version_is_one_not_zero(tmp_path):
+    from rr_mcp import presets as P
+
+    assert P.next_version(str(tmp_path), "nothing-here") == "001"
+
+
+def test_preset_default_is_a_new_version_not_an_overwrite(tmp_path):
+    """The standing rule: outputs are versioned and non-destructive unless a
+    project explicitly opts into overwriting."""
+    from rr_mcp import presets as P
+
+    (tmp_path / "sh_v001").mkdir()
+    out = P.build_spec("blender", "//s/x.blend", output_dir=str(tmp_path),
+                       output_stem="sh")
+    assert out["spec"]["custom_version"] == "002"
+    assert out["meta"]["version_source"] == "next-unused"
+    assert "WARNING" not in out["meta"]
+
+
+def test_pinning_an_existing_version_warns_that_it_overwrites(tmp_path):
+    from rr_mcp import presets as P
+
+    (tmp_path / "sh_v001").mkdir()
+    out = P.build_spec("blender", "//s/x.blend", version="001",
+                       output_dir=str(tmp_path), output_stem="sh")
+    assert out["meta"]["version_source"] == "explicit"
+    assert "WARNING" in out["meta"], "an overwrite must announce itself"
+
+
+def test_unknown_preset_is_an_error_not_a_guess():
+    from rr_mcp import presets as P
+
+    assert "error" in P.build_spec("no-such-preset", "//s/x.blend")

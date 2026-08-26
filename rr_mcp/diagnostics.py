@@ -505,3 +505,70 @@ def node_history(client, node="", app_contains="", max_logs=400, rr_root=None):
         }
 
     return client.call(fn)
+
+
+def node_triage(client, project="", scene_contains="", user="", status="all",
+                limit=200, max_logs=400, node=""):
+    """Which nodes are healthy, and what is wrong with the ones that are not.
+
+    Joins the two views that answer that question separately and misleadingly on
+    their own: the queue's per-node failure buckets (what kind of fault, from the
+    server's record) and the retained logs (whether the node is actually
+    completing renders at all). A node can look busy and fault-free in one view
+    while having rendered nothing successfully for days in the other.
+    """
+    diag = job_diagnose(client, project=project, scene_contains=scene_contains,
+                        user=user, status=status, limit=limit)
+    hist = node_history(client, node=node, max_logs=max_logs)
+    if "error" in hist:
+        hist = {"nodes": {}, "note": hist["error"]}
+
+    nodes = {}
+    for name in set(diag.get("by_machine", {})) | set(hist.get("nodes", {})):
+        if name in _NEG_MACHINES.values():
+            continue          # server-side actors are not render nodes
+        buckets = diag.get("by_machine", {}).get(name, {})
+        h = hist.get("nodes", {}).get(name, {})
+        succ = h.get("render_successes", 0)
+        fail = h.get("render_failures", 0)
+        attempts = succ + fail
+        verdict, reasons = "ok", []
+        if attempts and succ == 0:
+            verdict = "failing"
+            reasons.append("no successful render in %d retained attempts" % attempts)
+        elif attempts >= 5 and fail > succ:
+            verdict = "degraded"
+            reasons.append("more failures than successes (%d vs %d)" % (fail, succ))
+        elif not attempts and h.get("script_phase_only_logs"):
+            verdict = "script-only"
+            reasons.append("only script phases in retained logs, no render attempts")
+        elif not attempts:
+            verdict = "unknown"
+            reasons.append("no retained render logs for this node")
+        dominant = max(buckets.items(), key=lambda kv: kv[1])[0] if buckets else None
+        if dominant:
+            reasons.append("queue failures mostly %s" % dominant)
+        nodes[name] = {
+            "verdict": verdict,
+            "reasons": reasons,
+            "render_successes": succ,
+            "render_failures": fail,
+            "last_success": h.get("last_success"),
+            "last_failure": h.get("last_failure"),
+            "queue_failure_buckets": buckets,
+            "dominant_cause": dominant,
+        }
+
+    order = {"failing": 0, "degraded": 1, "script-only": 2, "unknown": 3, "ok": 4}
+    ranked = dict(sorted(nodes.items(),
+                         key=lambda kv: (order.get(kv[1]["verdict"], 9),
+                                         -kv[1]["render_failures"])))
+    return {
+        "nodes": ranked,
+        "summary": {v: sum(1 for n in nodes.values() if n["verdict"] == v)
+                    for v in ("failing", "degraded", "script-only", "unknown", "ok")},
+        "note": ("'failing' means retained logs show render ATTEMPTS but no "
+                 "successes, which is the state that hides behind a node that "
+                 "still looks online and still runs script phases. Retained logs "
+                 "only, so a node with no history is 'unknown', never 'ok'."),
+    }

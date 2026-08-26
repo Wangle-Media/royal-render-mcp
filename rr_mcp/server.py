@@ -12,6 +12,7 @@ from mcp.server.fastmcp import FastMCP
 from . import clients as _clients
 from . import diagnostics as _diag
 from . import jobs as _jobs
+from . import presets as _presets
 from . import submit as _submit
 from .rr_client import get_client
 
@@ -122,6 +123,55 @@ def node_history(node: str = "", app_contains: str = "", max_logs: int = 400) ->
     happened.
     """
     return _diag.node_history(get_client(), node, app_contains, max_logs)
+
+
+@mcp.tool()
+def node_triage(project: str = "", scene_contains: str = "", user: str = "",
+                status: str = "all", limit: int = 200, max_logs: int = 400,
+                node: str = "") -> dict:
+    """Which render nodes are healthy, and what is wrong with the ones that are not.
+
+    Joins the queue's per-node failure buckets with the retained render logs,
+    because either view alone misleads: a node can look busy and fault-free on
+    the queue while having completed no render in days. Nodes are ranked worst
+    first. A node with no retained history is reported 'unknown', never 'ok'.
+    """
+    return _diag.node_triage(get_client(), project, scene_contains, user, status,
+                             limit, max_logs, node)
+
+
+@mcp.tool()
+def list_presets() -> dict:
+    """Available submission presets (render app, renderer, licenses) and what
+    each is for. Renderer and license names vary per farm."""
+    return _presets.list_presets()
+
+
+@mcp.tool()
+def build_submission(preset: str, scene_file: str, version: str = "",
+                     output_dir: str = "", output_stem: str = "",
+                     project: str = "", custom_seq: str = "", custom_shot: str = "",
+                     user_name: str = "", layer: str = "", image_output: str = "",
+                     seq_start: int = 1, seq_end: int = 1,
+                     priority: Optional[int] = None) -> dict:
+    """Build a submission spec from a preset, resolving the output VERSION.
+
+    By default the version is the next unused one for this output, so a render
+    never overwrites its predecessor. Passing `version` explicitly pins it, and
+    if that version already exists the result carries a WARNING that the render
+    will overwrite: an overwrite is a deliberate per-project choice, never a
+    default inherited from a preset.
+
+    Returns {spec, meta}. Feed `spec` to submit_job/submit_jobs (they accept
+    these fields directly), or inspect it first.
+    """
+    return _presets.build_spec(
+        preset, scene_file, version=version or None, output_dir=output_dir,
+        output_stem=output_stem, project=project, custom_seq=custom_seq,
+        custom_shot=custom_shot, user_name=user_name, layer=layer,
+        image_output=image_output, seq_start=seq_start, seq_end=seq_end,
+        priority=priority,
+    )
 
 
 # ------------------------------------------------------------------------ job control
