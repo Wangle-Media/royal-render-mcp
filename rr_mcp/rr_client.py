@@ -43,8 +43,8 @@ class RRClient:
         tool on the server fails with a confusing "SDK python folder not found"
         naming a path that looks almost right.
 
-        That is not a hypothetical: this studio's config carried
-        ``"\\192.168.53.6\\dropbox\\..."`` and broke every RR tool.
+        That is not a hypothetical: a real config carried the two-backslash form
+        and every RR tool on that machine failed until it was doubled.
         """
         if root and root[:1] == "\\" and root[:2] != "\\\\":
             return "\\" + root
