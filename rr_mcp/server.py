@@ -137,6 +137,11 @@ def submit_job(
     seq_step: int = 1,
     priority: Optional[int] = None,
     division: str = "",
+    user_name: str = "",
+    project: str = "",
+    custom_seq: str = "",
+    custom_shot: str = "",
+    custom_version: str = "",
     extra_vars: Optional[dict] = None,
     dry_run: bool = False,
 ) -> dict:
@@ -145,10 +150,19 @@ def submit_job(
     app is the RR render-app name ("Maya", "Houdini", "Nuke", "Blender", or
     "Execute" for a command line). Set dry_run=true to export the job as XML
     without submitting (useful for testing).
+
+    Submission goes through rrSubmitterconsole so the farm's on-submission
+    plugins run. On farms where those hooks register jobs with production
+    tracking, `project` (and usually `custom_seq`/`custom_shot`) must name
+    entities that tracking system knows, or the submission is rejected — the
+    hook's rejection text comes back in `output`. Note the hooks' side effects
+    are real: a successful submit may create tracking entities.
     """
     return _submit.submit_job(
         get_client(), scene_file, app, app_version, renderer, layer, image_output,
-        seq_start, seq_end, seq_step, priority, division, extra_vars, dry_run,
+        seq_start, seq_end, seq_step, priority, division, user_name,
+        project, custom_seq, custom_shot, custom_version,
+        extra_vars, dry_run,
     )
 
 

@@ -108,7 +108,7 @@ RR_PASSWORD=<password>
 | `set_job_settings` | Change priority, frame range, division, or `max_clients` (cap a job to N nodes) |
 | `rerun_scripts` | Re-run a finished job's `post`/`finished` scripts (e.g. regenerate previews). Re-runs all scripts of that phase (incl. ShotGrid upload) |
 | `client_command` | `enable`/`disable`/`reload_config`/`wake` and (confirm-gated) `restart_client`/`reboot`/`shutdown` |
-| `submit_job` | Submit a new render job (Maya/Houdini/Nuke/Blender/Execute); `dry_run` exports XML instead |
+| `submit_job` | Submit a new render job (Maya/Houdini/Nuke/Blender/Execute) via `rrSubmitterconsole`, so the farm's on-submission plugins run; carries tracking metadata (`project`, `custom_seq`, `custom_shot`, `user_name`); `dry_run` exports XML instead |
 
 ### Safety: confirm-token pattern
 
@@ -124,7 +124,7 @@ rr_mcp/
   rr_client.py   connection wrapper: sys.path bootstrap, single global lock, reconnect
   jobs.py        list / get / command / modify job logic
   clients.py     client list + commands + farm aggregation
-  submit.py      new-job submission (follows RR SDK submit_job.py)
+  submit.py      new-job submission (XML export + rrSubmitterconsole)
   serialize.py   native RR objects -> JSON-safe dicts
   enums.py       friendly-name -> RR command/filter enum maps
   rrmods.py      lazy, cached import of libpyRR / rrJob / rrSubmit

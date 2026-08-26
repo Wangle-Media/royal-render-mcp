@@ -66,7 +66,12 @@ def get_job(client, job_id):
 
 
 def _id_matches(idstr, wanted):
-    return idstr == wanted or idstr.strip("{}") == wanted.strip("{}")
+    # Both sides are caller/network input; a None must read as "no match",
+    # not crash the query that was trying to report a job as missing.
+    if not idstr or not wanted:
+        return False
+    idstr, wanted = str(idstr), str(wanted)
+    return idstr == wanted or idstr.strip("{} ") == wanted.strip("{} ")
 
 
 def _resolve_ids(tcp, id_strs):
