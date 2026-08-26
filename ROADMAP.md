@@ -70,6 +70,14 @@ operators otherwise rebuild as one-off scripts per show:
   belong to the tracking system's own tooling, composed with this server at the
   agent level rather than baked in.
 
+## Status
+
+Phase 1 and Phase 2 are implemented and verified against a live queue. One Phase 2
+item, per-job client assignment, turned out to be unreachable through this server's
+submission path and was removed rather than shipped as a parameter that silently does
+nothing; what works (reading a job's allowed-node list) is exposed instead. See the
+module comments in `submit.py` for the measurements behind that.
+
 ## Acceptance criteria
 
 A phase is DONE only when its criteria pass against a live queue, not merely in code
