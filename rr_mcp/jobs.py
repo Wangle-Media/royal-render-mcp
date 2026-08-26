@@ -8,11 +8,20 @@ from .rrmods import rr_modules
 from .serialize import job_detail, job_summary
 
 
-def _set_filter(tcp, user="", project="", contains="", status="all"):
+def _set_filter(tcp, user="", project="", contains="", status="all", render_app=""):
+    """Apply the server-side job filter.
+
+    jobList_SetFilter4's real signature is
+    ``(user, project, renderApp, rendertype, ageHours, contains, invert, filter)``
+    — an earlier version of this function passed ``project`` into the renderApp
+    slot, so project filtering silently matched nothing. ``user`` and ``project``
+    are EXACT matches (RR-side); ``contains`` is substring word-match over the
+    scene, with include/exclude words like ``'shot34 beauty -background'``.
+    """
     rrLib, rrJob = rr_modules()
     fid = filter_map(rrLib).get(status, rrLib._filterIDs.isAll)
     tcp.jobList_SetFilter4(
-        user or "", "", project or "", rrJob._renderType.stUnset, 0,
+        user or "", project or "", render_app or "", rrJob._renderType.stUnset, 0,
         contains or "", False, fid,
     )
 
@@ -61,19 +70,28 @@ def _id_matches(idstr, wanted):
 
 
 def _resolve_ids(tcp, id_strs):
-    """Map RR short-id strings (e.g. '{85Ob}') to numeric IDs."""
-    numeric, resolved = [], []
+    """Map RR short-id strings (e.g. '{85Ob}') to numeric IDs.
+
+    Returns ``(numeric, resolved, unresolved)``. Callers must surface
+    ``unresolved`` — acting on the subset that resolved while staying silent
+    about the rest turns a typo into a command quietly applied to fewer jobs
+    than the caller asked for.
+    """
+    numeric, resolved, unresolved = [], [], []
     for s in id_strs:
+        found = False
         _set_filter(tcp, contains=s)
-        if not tcp.jobList_GetBasic():
-            continue
-        jobs = tcp.jobs
-        for i in range(jobs.getMaxJobsFiltered()):
-            mi = jobs.getJobMinInfo_filterQueue(i)
-            if _id_matches(mi.IDstr(), s):
-                numeric.append(mi.ID)
-                resolved.append(mi.IDstr())
-    return numeric, resolved
+        if tcp.jobList_GetBasic():
+            jobs = tcp.jobs
+            for i in range(jobs.getMaxJobsFiltered()):
+                mi = jobs.getJobMinInfo_filterQueue(i)
+                if _id_matches(mi.IDstr(), s) and mi.ID not in numeric:
+                    numeric.append(mi.ID)
+                    resolved.append(mi.IDstr())
+                    found = True
+        if not found:
+            unresolved.append(s)
+    return numeric, resolved, unresolved
 
 
 def job_command(client, job_ids, action, confirm=False):
@@ -85,30 +103,38 @@ def job_command(client, job_ids, action, confirm=False):
         if action not in cmds:
             return {"error": f"Unknown action {action!r}. Valid: {sorted(cmds)}"}
 
-        numeric, resolved = _resolve_ids(tcp, job_ids)
+        numeric, resolved, unresolved = _resolve_ids(tcp, job_ids)
         if not numeric:
             return {"error": f"None of the given job ids resolved: {job_ids}"}
 
         if action in DESTRUCTIVE_JOB and not confirm:
-            return {
+            out = {
                 "status": "preview_only",
                 "action": action,
                 "would_affect": resolved,
                 "note": "Destructive action. Re-call with confirm=true to execute.",
             }
+            if unresolved:
+                out["unresolved"] = unresolved
+            return out
 
         if not tcp.jobSendCommand(numeric, cmds[action], 0):
             raise RuntimeError("jobSendCommand failed: " + tcp.errorMessage())
-        return {"status": "ok", "action": action, "affected": resolved}
+        out = {"status": "ok", "action": action, "affected": resolved}
+        if unresolved:
+            out["status"] = "partial"
+            out["unresolved"] = unresolved
+            out["note"] = "Some job ids did not resolve; the action was NOT applied to those."
+        return out
 
     return client.call(fn)
 
 
 def set_job_settings(client, job_ids, priority=None, seq_start=None, seq_end=None,
-                     seq_step=None, division=None):
+                     seq_step=None, division=None, max_clients=None):
     def fn(tcp):
         rrLib, rrJob = rr_modules()
-        numeric, resolved = _resolve_ids(tcp, job_ids)
+        numeric, resolved, unresolved = _resolve_ids(tcp, job_ids)
         if not numeric:
             return {"error": f"None of the given job ids resolved: {job_ids}"}
 
@@ -127,12 +153,25 @@ def set_job_settings(client, job_ids, priority=None, seq_start=None, seq_end=Non
             values.seqStep = int(seq_step); flags.seqStep = 1; changed["seq_step"] = seq_step
         if division is not None:
             values.division = str(division); flags.division = "x"; changed["division"] = division
+        if max_clients is not None:
+            # "Maximum clients at a time" lives in the rrParam block, addressed by
+            # enum id, not as a plain field. The flags struct marks it changed the
+            # same way (non-zero at the same id).
+            pid = rrJob._RRParams.rrpMaxClientsAtATime
+            values.rrParam_Set(pid, int(max_clients))
+            flags.rrParam_Set(pid, 1)
+            changed["max_clients"] = max_clients
 
         if not changed:
             return {"error": "No settings provided to change."}
         if not tcp.jobModify(numeric, values, flags):
             raise RuntimeError("jobModify failed: " + tcp.errorMessage())
-        return {"status": "ok", "affected": resolved, "changed": changed}
+        out = {"status": "ok", "affected": resolved, "changed": changed}
+        if unresolved:
+            out["status"] = "partial"
+            out["unresolved"] = unresolved
+            out["note"] = "Some job ids did not resolve; settings were NOT applied to those."
+        return out
 
     return client.call(fn)
 
@@ -158,13 +197,22 @@ def _resolve_job_folder(tcp, job_id):
     return None, None
 
 
-_LOG_PATTERNS = {"post": "*_P_*.txt", "finished": "*_F_*.txt", "all": "*.txt"}
+_LOG_PATTERNS = {
+    "post": "*_P_*.txt",
+    "finished": "*_F_*.txt",
+    "render": "*_R_*.txt",
+    "all": "*.txt",
+}
+
+# A render log can grow without bound; cap what one call will pull off the share.
+_LOG_MAX_BYTES = 2 * 1024 * 1024
 
 
 def get_job_log(client, job_id, kind="post", tail=200, contains=""):
     r"""Read a job's RR render/script log from `%RR_ROOT%\rrJobdata\<folder>\log\`.
 
-    kind: post (post-render/finished scripts — holds the previews stdout) | all.
+    kind: post (post-render/finished scripts — holds the previews stdout) |
+    render (the per-frame render log) | finished | all.
     Returns the tail of the newest matching log, optionally filtered by `contains`
     (e.g. "OIIO" to see just the previews colour/timing lines).
     """
@@ -182,8 +230,18 @@ def get_job_log(client, job_id, kind="post", tail=200, contains=""):
             avail = [os.path.basename(f) for f in glob.glob(os.path.join(logdir, "*.txt"))]
             return {"error": f"No logs matching {pat}", "logdir": logdir, "available": avail}
         newest = files[-1]
-        with open(newest, "r", errors="replace") as fh:
-            lines = fh.readlines()
+        # Tail the file by bytes before splitting lines: render logs live on the
+        # share and can be arbitrarily large, and this is a farm query tool, not
+        # a log archiver.
+        with open(newest, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            size = fh.tell()
+            fh.seek(max(0, size - _LOG_MAX_BYTES))
+            data = fh.read()
+        text = data.decode("utf-8", errors="replace")
+        if size > _LOG_MAX_BYTES and "\n" in text:
+            text = text.split("\n", 1)[1]  # drop the partial first line
+        lines = text.splitlines(keepends=True)
         if contains:
             c = contains.lower()
             lines = [ln for ln in lines if c in ln.lower()]
@@ -212,17 +270,21 @@ def rerun_scripts(client, job_ids, kind="post"):
         }.get(kind)
         if cmd is None:
             return {"error": "kind must be 'post' or 'finished'"}
-        numeric, resolved = _resolve_ids(tcp, job_ids)
+        numeric, resolved, unresolved = _resolve_ids(tcp, job_ids)
         if not numeric:
             return {"error": f"None of the given job ids resolved: {job_ids}"}
         if not tcp.jobSendCommand(numeric, cmd, 0):
             raise RuntimeError("jobSendCommand failed: " + tcp.errorMessage())
-        return {
+        out = {
             "status": "ok",
             "kind": kind,
             "affected": resolved,
             "note": "Re-runs ALL post/finished scripts for these jobs "
-                    "(previews AND any ShotGrid upload etc.).",
+                    "(previews AND any publish/upload steps etc.).",
         }
+        if unresolved:
+            out["status"] = "partial"
+            out["unresolved"] = unresolved
+        return out
 
     return client.call(fn)

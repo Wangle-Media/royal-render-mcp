@@ -39,13 +39,21 @@ def _app_name(job):
 
 
 def job_summary(job, mininfo=None):
-    """Compact view for list results."""
+    """Compact view for list results.
+
+    ``job`` may be the same object as ``mininfo`` when full info was not
+    available for this row. In that case only the minInfo-backed fields carry
+    data; the row says so explicitly via ``detail_level`` instead of presenting
+    a null-stuffed record that reads like a job with no scene and no status.
+    """
     src = mininfo if mininfo is not None else job
-    return {
+    full = job is not src
+    d = {
         "id": _val(src, "IDstr"),
         "user": _val(src, "userName"),
-        "app": _app_name(job),
-        "renderer": _val(job, "rendererName"),
+        "app": _app_name(job) or _val(src, "renderApp"),
+        "renderer": _val(job, "rendererName") or _val(src, "rendererName"),
+        "project": _val(job, "companyProjectName") or _val(src, "companyProjectName"),
         "scene": _val(job, "sceneName"),
         "layer": _val(job, "layer"),
         "status": _val(job, "statusAsString"),
@@ -58,6 +66,10 @@ def job_summary(job, mininfo=None):
         "error_count": _val(job, "errorCount"),
         "clients_rendering": _val(job, "clientsRenderingCount"),
     }
+    if not full:
+        d["detail_level"] = "min"
+        d["note"] = "Full job info unavailable for this row; null fields are unknown, not empty."
+    return d
 
 
 def job_detail(job, mininfo=None):
@@ -77,7 +89,7 @@ def job_detail(job, mininfo=None):
             "seq_start": _val(job, "seqStart"),
             "seq_end": _val(job, "seqEnd"),
             "seq_step": _val(job, "seqStep"),
-            "project": _val(job, "companyProjectName"),
+            # "project" already set by job_summary, with a minInfo fallback.
             "division": _val(job, "division"),
             "submit_machine": _val(job, "submitMachine"),
             "date_submitted": _val(job, "dateSubmitted"),

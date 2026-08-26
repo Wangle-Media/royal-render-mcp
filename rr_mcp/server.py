@@ -29,7 +29,10 @@ def list_jobs(
     """List jobs in the Royal Render queue.
 
     status: one of all | rendering | finished | disabled | idle | waiting.
-    Filtering by user/project/scene_contains reduces load on large queues.
+    user and project are EXACT matches (e.g. the full submitting account name,
+    not a prefix); scene_contains is a substring word-match over the scene path
+    and supports include/exclude words like 'shot34 beauty -background'.
+    Filtering reduces load on large queues.
     """
     return _jobs.list_jobs(get_client(), user, project, scene_contains, status, limit)
 
@@ -44,7 +47,8 @@ def get_job(job_id: str) -> dict:
 def get_job_log(job_id: str, kind: str = "post", tail: int = 200, contains: str = "") -> dict:
     """Read a job's RR render/script log (from rrJobdata\\<folder>\\log).
 
-    kind: 'post' (post-render/finished scripts — includes the previews stdout) or 'all'.
+    kind: 'post' (post-render/finished scripts — includes the previews stdout),
+    'render' (the per-frame render log), 'finished', or 'all'.
     Use contains to filter lines (e.g. 'OIIO' or 'ffmpeg'), tail for the last N lines.
     """
     return _jobs.get_job_log(get_client(), job_id, kind, tail, contains)
@@ -91,10 +95,14 @@ def set_job_settings(
     seq_end: Optional[int] = None,
     seq_step: Optional[int] = None,
     division: Optional[str] = None,
+    max_clients: Optional[int] = None,
 ) -> dict:
-    """Modify settings (priority, frame range, division) for one or more jobs."""
+    """Modify settings for one or more jobs: priority, frame range, division,
+    and max_clients (the 'maximum clients at a time' cap — set 1 to keep a job
+    on a single node)."""
     return _jobs.set_job_settings(
-        get_client(), job_ids, priority, seq_start, seq_end, seq_step, division
+        get_client(), job_ids, priority, seq_start, seq_end, seq_step, division,
+        max_clients,
     )
 
 

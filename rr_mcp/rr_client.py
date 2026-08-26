@@ -18,7 +18,6 @@ import threading
 
 class RRClient:
     def __init__(self):
-        self._tcp = None
         self._lock = threading.RLock()
         self._user = os.environ.get("RR_USER") or None
         self._password = os.environ.get("RR_PASSWORD") or None
@@ -136,17 +135,23 @@ class RRClient:
         tcp.configGetGlobal()
         return tcp
 
-    def _ensure(self):
-        if self._tcp is None:
-            self._tcp = self._connect()
-        return self._tcp
-
     def call(self, fn):
-        """Run ``fn(tcp)`` under the global RR lock.
+        """Run ``fn(tcp)`` on a FRESH connection, under the global RR lock.
 
-        On any exception the cached connection is dropped so the next call
-        reconnects cleanly. The exception is re-raised rather than silently
-        retried, to avoid double-executing mutating commands.
+        A fresh ``tcp`` per call is deliberate, not waste. The tcp object keeps a
+        client-side cache of job data, and ``jobList_GetInfo`` only (re)fetches
+        records matching the CURRENT filter — so on a reused connection, a
+        ``contains`` query silently under-matches anything the connection has not
+        fetched full info for before. Measured on a live queue: a connection whose
+        first fetch was status-filtered answered a scene-substring query with 1
+        match where a fresh connection answered 6, and ``getJobInfo`` returned
+        ``None`` (serialized as all-null rows) for every job outside that first
+        filter. The cache cannot be flushed through the public API, and a second
+        connection costs ~0.2s — far below any render-farm operation. Correctness
+        over an invisible cache.
+
+        Exceptions are re-raised rather than retried, to avoid double-executing
+        mutating commands.
 
         libpyRR prints diagnostic chatter to stdout, which on a stdio MCP server
         is the JSON-RPC channel. We redirect stdout to stderr for the duration of
@@ -155,12 +160,11 @@ class RRClient:
         """
         with self._lock:
             with contextlib.redirect_stdout(sys.stderr):
-                tcp = self._ensure()
+                tcp = self._connect()
                 try:
                     return fn(tcp)
-                except Exception:
-                    self._tcp = None
-                    raise
+                finally:
+                    del tcp
 
 
 # Process-wide singleton. Constructed on first import of the server module.
