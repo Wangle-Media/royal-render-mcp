@@ -205,6 +205,10 @@ def submit_job(
     custom_version: str = "",
     extra_vars: Optional[dict] = None,
     dry_run: bool = False,
+    required_licenses: str = "",
+    pre_id: Optional[int] = None,
+    wait_for_pre_ids: Optional[list[int]] = None,
+    submitter_params: Optional[dict] = None,
 ) -> dict:
     """Submit a new render job to the farm.
 
@@ -223,8 +227,25 @@ def submit_job(
         get_client(), scene_file, app, app_version, renderer, layer, image_output,
         seq_start, seq_end, seq_step, priority, division, user_name,
         project, custom_seq, custom_shot, custom_version,
-        extra_vars, dry_run,
+        extra_vars, dry_run, required_licenses, pre_id, wait_for_pre_ids,
+        submitter_params,
     )
+
+
+@mcp.tool()
+def submit_jobs(jobs: list[dict], dry_run: bool = False) -> dict:
+    """Submit SEVERAL jobs as one submission, so they can depend on each other.
+
+    Each entry in `jobs` takes the same fields as submit_job. Express a
+    dependency with `pre_id` on the job being waited for and `wait_for_pre_ids`
+    on the job that waits, which is how a dependent pass (comp after render) is
+    built. Those ids are scoped to a single submission, so dependent jobs MUST
+    go in together rather than as separate calls.
+
+    Rejection is all-or-nothing, so a refused submission never leaves half a
+    chain on the queue. Same tracking-hook caveats as submit_job.
+    """
+    return _submit.submit_jobs(get_client(), jobs, dry_run)
 
 
 def selftest():

@@ -4,7 +4,7 @@ Two-stage by design: build the job with libpyRR and export it as XML, then hand
 the XML to ``rrSubmitterconsole`` for the actual submission.
 
 Why not ``Submitter.submitJobs()``: on the installs this was tested against it
-returns ``False`` with an empty ``errorString()``, and — more importantly — it
+returns ``False`` with an empty ``errorString()``, and - more importantly - it
 bypasses the studio's submitter plugins. Farms commonly hook on-submission
 scripts into rrSubmitter (``plugins/submitter_onsubmission``) that register the
 job with production tracking and REJECT jobs without valid project metadata;
@@ -34,6 +34,82 @@ def _console_path():
     return os.path.join(rr_root, "bin", sub, exe)
 
 
+def _build_job(rrJob, spec):
+    """Construct one _JobSubmitter from a plain-dict job spec.
+
+    Shared by single and multi-job submission so a field can never be supported
+    by one path and silently missing from the other.
+    """
+    g = spec.get
+    render_app = rrJob._RenderAppBasic()
+    render_app.clear()
+    render_app.name = g("app") or ""
+    if g("app_version"):
+        render_app.setVersionBoth(str(g("app_version")))
+    render_app.rendererName = g("renderer") or ""
+
+    # Backslash paths do not survive the XML round-trip: the exporter writes a
+    # UNC prefix's two backslashes as one, and the console then reports
+    # "Scene File does not exist! \server\share\..." (observed live). Forward
+    # slashes mean the same thing to Windows and RR and cannot be eaten.
+    scene = str(g("scene_file") or "").replace("\\", "/")
+    job = rrJob._JobSubmitter()
+    job.sceneName = scene
+    job.sceneDatabaseDir = scene
+    try:
+        job.rrSubmitterPluginVersion = _SCRIPT_VERSION
+    except AttributeError:
+        pass  # read-only in some libpyRR builds; cosmetic either way
+    job.renderApp = render_app
+    if g("layer"):
+        job.layer = g("layer")
+    if g("image_output"):
+        job.imageFileName = str(g("image_output")).replace("\\", "/")
+    job.seqStart = int(g("seq_start", 1) or 1)
+    job.seqEnd = int(g("seq_end", 1) or 1)
+    job.seqStep = int(g("seq_step", 1) or 1)
+    if g("priority") is not None:
+        job.priority = int(g("priority"))
+    if g("division"):
+        job.division = g("division")
+    if g("user_name"):
+        job.userName = str(g("user_name"))
+    if g("project"):
+        job.companyProjectName = g("project")
+    if g("custom_seq"):
+        job.customSeqName = str(g("custom_seq"))
+    if g("custom_shot"):
+        job.customShotName = str(g("custom_shot"))
+    if g("custom_version"):
+        job.customVersionName = str(g("custom_version"))
+    if g("required_licenses"):
+        job.requiredLicenses = str(g("required_licenses"))
+
+    # Chaining. pre_id labels this job so a later one can wait on it; the wait
+    # is expressed in the WAITING job, which may wait on several ids.
+    if g("pre_id") is not None:
+        job.preID = int(g("pre_id"))
+    waits = g("wait_for_pre_ids") or []
+    if isinstance(waits, int):
+        waits = [waits]
+    for i, w in enumerate(waits):
+        job.waitForPreID_set(i, int(w))
+
+    # The submitter-parameter string is how the farm's own submitter options are
+    # driven: sequence division, post-script toggles, notification flags. Values
+    # use RR's "name=value~flag" form; passed through verbatim so a studio can
+    # set anything its submitter understands without this server knowing about it.
+    params = g("submitter_params")
+    if params:
+        if isinstance(params, dict):
+            params = " ".join("%s=%s" % (k, v) for k, v in params.items())
+        job.customDataSet_Str("rrSubmitterParameter", " " + str(params).strip())
+
+    for key, value in (g("extra_vars") or {}).items():
+        job.customDataSet_Str(str(key), str(value))
+    return job
+
+
 def submit_job(
     client,
     scene_file,
@@ -54,6 +130,10 @@ def submit_job(
     custom_version="",
     extra_vars=None,
     dry_run=False,
+    required_licenses="",
+    pre_id=None,
+    wait_for_pre_ids=None,
+    submitter_params=None,
 ):
     """Submit a render job to Royal Render.
 
@@ -68,64 +148,33 @@ def submit_job(
         text is returned).
     :param custom_seq / custom_shot / custom_version: sequence / shot / version
         identifiers for the same tracking hooks.
+    :param required_licenses: license tokens the job needs, in RR's ";Name" form.
+    :param pre_id: label this job so a later job can wait on it (see
+        wait_for_pre_ids). Only meaningful within one submission.
+    :param wait_for_pre_ids: pre_id(s) this job must wait for before it starts,
+        which is how a dependent pass (e.g. comp after render) is expressed.
+    :param submitter_params: farm submitter options as a dict or raw string,
+        passed through verbatim (sequence division, post-script toggles, ...).
     :param dry_run: if True, export the job to an XML file and return its path
         instead of submitting (safe for testing).
     """
+    spec = {
+        "scene_file": scene_file, "app": app, "app_version": app_version,
+        "renderer": renderer, "layer": layer, "image_output": image_output,
+        "seq_start": seq_start, "seq_end": seq_end, "seq_step": seq_step,
+        "priority": priority, "division": division, "user_name": user_name,
+        "project": project, "custom_seq": custom_seq, "custom_shot": custom_shot,
+        "custom_version": custom_version, "extra_vars": extra_vars,
+        "required_licenses": required_licenses, "pre_id": pre_id,
+        "wait_for_pre_ids": wait_for_pre_ids, "submitter_params": submitter_params,
+    }
 
     def fn(tcp):
         rrLib, rrJob = rr_modules()
-        rr_submit_module()  # ensures the submit module is loadable early
+        # The XML export functions only exist once the submit module has loaded.
+        rr_submit_module()
 
-        render_app = rrJob._RenderAppBasic()
-        render_app.clear()
-        render_app.name = app
-        if app_version:
-            render_app.setVersionBoth(str(app_version))
-        render_app.rendererName = renderer or ""
-
-        # Build the job as a _JobSubmitter, not via createEmptyJob2 (which returns
-        # a _JobBasics): exportJobAsXml_MultiAdd requires a _JobSubmitter, and the
-        # Submitter's getJob() downcasts whatever it stored back to _JobBasics, so
-        # the job must be exported from the object we constructed. Mirrors
-        # createEmptyJob2's observable init: sceneName and sceneDatabaseDir both
-        # carry the scene path, plus the submitter plugin version string.
-        # Backslash paths do not survive the XML round-trip: the exporter writes
-        # a UNC prefix's two backslashes as one, and the console then reports
-        # "Scene File does not exist! \server\share\..." (observed live). Forward
-        # slashes mean the same thing to Windows and RR and cannot be eaten.
-        scene = str(scene_file).replace("\\", "/")
-        job = rrJob._JobSubmitter()
-        job.sceneName = scene
-        job.sceneDatabaseDir = scene
-        try:
-            job.rrSubmitterPluginVersion = _SCRIPT_VERSION
-        except AttributeError:
-            pass  # read-only in some libpyRR builds; cosmetic either way
-        job.renderApp = render_app
-        if layer:
-            job.layer = layer
-        if image_output:
-            job.imageFileName = str(image_output).replace("\\", "/")
-        job.seqStart = int(seq_start)
-        job.seqEnd = int(seq_end)
-        job.seqStep = int(seq_step)
-        if priority is not None:
-            job.priority = int(priority)
-        if division:
-            job.division = division
-        if user_name:
-            job.userName = str(user_name)
-        if project:
-            job.companyProjectName = project
-        if custom_seq:
-            job.customSeqName = str(custom_seq)
-        if custom_shot:
-            job.customShotName = str(custom_shot)
-        if custom_version:
-            job.customVersionName = str(custom_version)
-
-        for key, value in (extra_vars or {}).items():
-            job.customDataSet_Str(str(key), str(value))
+        job = _build_job(rrJob, spec)
 
         now = datetime.now()
         tag = "dryrun" if dry_run else "submit"
@@ -188,7 +237,7 @@ def submit_job(
             "note": ("submitted; job id(s) resolved from the queue"
                      if ids else
                      "submitted (console exit 0), but no matching job found on "
-                     "the queue yet — query list_jobs for the scene name"),
+                     "the queue yet - query list_jobs for the scene name"),
             "output_tail": out[-400:],
         }
 
@@ -222,3 +271,65 @@ def _find_recent_ids(tcp, rrJob, scene, window_s=300, settle_tries=3):
                 return found
         time.sleep(2 * (attempt + 1))  # server registers the job asynchronously
     return []
+
+
+def submit_jobs(client, jobs, dry_run=False):
+    """Submit several jobs as ONE submission, so they can depend on each other.
+
+    ``jobs`` is a list of specs using the same keys as :func:`submit_job`.
+    Dependencies are expressed with ``pre_id`` on the job being waited FOR and
+    ``wait_for_pre_ids`` on the job that waits: those ids are scoped to this one
+    submission, which is exactly why dependent passes have to go in together
+    rather than as separate calls.
+
+    Returns the same shape as submit_job, with ``job_ids`` covering every job
+    the farm accepted.
+    """
+    specs = list(jobs or [])
+    if not specs:
+        return {"error": "No jobs given."}
+
+    def fn(tcp):
+        rrLib, rrJob = rr_modules()
+        rr_submit_module()
+
+        built = [_build_job(rrJob, s) for s in specs]
+        now = datetime.now()
+        tag = "dryrun" if dry_run else "submit"
+        xml_path = os.path.join(
+            tempfile.gettempdir(),
+            "rrMCP_multi_%s_%s.xml" % (tag, now.strftime("%m%d%H%M%S")),
+        )
+        rrJob.exportJobAsXml_MultiStart()
+        for job in built:
+            rrJob.exportJobAsXml_MultiAdd(job, False)
+        if not rrJob.exportJobAsXml_MultiEnd(xml_path, False, False):
+            raise RuntimeError("Unable to export jobs as XML: " + xml_path)
+
+        if dry_run:
+            return {"status": "dry_run", "jobs": len(built), "xml": xml_path}
+
+        exe = _console_path()
+        if not os.path.isfile(exe):
+            raise RuntimeError(
+                "rrSubmitterconsole not found at %s (is RR_ROOT set and the "
+                "install complete?)" % exe)
+        proc = subprocess.run([exe, xml_path], capture_output=True, text=True,
+                              timeout=_CONSOLE_TIMEOUT_S)
+        out = (proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")
+        if proc.returncode != 0 or "No jobs send" in out:
+            # The whole submission is rejected as a unit, so no partial chain is
+            # left half-created on the queue.
+            return {"status": "rejected", "exit_code": proc.returncode,
+                    "output": out[-2000:], "xml": xml_path}
+
+        ids = []
+        for s in specs:
+            scene = str(s.get("scene_file") or "").replace("\\", "/")
+            for jid in _find_recent_ids(tcp, rrJob, scene):
+                if jid not in ids:
+                    ids.append(jid)
+        return {"status": "ok", "jobs": len(built), "job_ids": ids,
+                "output_tail": out[-400:]}
+
+    return client.call(fn)
