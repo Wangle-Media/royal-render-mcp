@@ -67,8 +67,14 @@ import uuid
 try:
     import urllib.request
     import urllib.error
+    import urllib.parse
 except ImportError:  # pragma: no cover - py2 fallback, unused on this farm
     urllib = None
+
+# Hosts for which "the output directory" and "the machine running this script"
+# are the same filesystem. Anything else is a REMOTE server, and a path-based
+# check would be inspecting the wrong disk. See verify_outputs().
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1", "")
 
 
 def log(msg):
@@ -83,6 +89,12 @@ def _http_json(url, data=None, timeout=15):
     req = urllib.request.Request(url, data=body, headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
+
+def _http_bytes(url, timeout=120):
+    req = urllib.request.Request(url)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read()
 
 
 def wait_for_comfy(host, port, timeout=10):
@@ -109,8 +121,19 @@ def render_template(text, subs):
 
 
 def load_and_patch_workflow(path, subs):
-    with open(path, "r", encoding="utf-8") as fh:
-        raw = fh.read()
+    # An unreadable workflow is the single most likely operator error here (a
+    # mistyped path, or a path that resolves on the submitting machine but not
+    # on the render node). Left unguarded it surfaces as a raw traceback, which
+    # in a farm log is a much worse signature than a one-line reason: it reads
+    # as "the integration crashed" rather than "you gave me a bad path".
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            raw = fh.read()
+    except OSError as exc:
+        raise SystemExit(
+            "FAIL: cannot read the workflow file %r (%s). Check the path is "
+            "correct AND that it resolves on the machine running this job, "
+            "not just on the one that submitted it." % (path, exc))
     patched = render_template(raw, subs)
     try:
         return json.loads(patched)
@@ -168,24 +191,35 @@ def wait_for_history(host, port, prompt_id, timeout, poll_every=5):
         "process (check its own log on the node)." % (prompt_id, timeout))
 
 
-def verify_outputs(history_entry, comfy_output_dir, expect_outputs):
-    """Extract output file paths from the history entry's own report and
-    confirm each one is really on disk and non-empty. ComfyUI reporting
-    'completed' is not proof a file exists; only the filesystem is."""
-    found = []
+def collect_output_items(history_entry):
+    """Pull the output files ComfyUI itself claims it wrote out of the history
+    entry. This is a CLAIM, not evidence; the verify_* functions below are what
+    turn it into evidence."""
+    items = []
     outputs = history_entry.get("outputs", {})
     for node_id, node_out in outputs.items():
         for key in ("images", "gifs", "videos", "audio"):
             for item in node_out.get(key, []) or []:
                 filename = item.get("filename")
-                subfolder = item.get("subfolder", "")
                 if not filename:
                     continue
-                path = os.path.join(comfy_output_dir, subfolder, filename)
-                found.append(path)
+                items.append({
+                    "filename": filename,
+                    "subfolder": item.get("subfolder", "") or "",
+                    "type": item.get("type", "output") or "output",
+                })
+    return items
 
+
+def verify_outputs_disk(items, comfy_output_dir):
+    """Confirm each claimed output is really on disk and non-empty. ComfyUI
+    reporting 'completed' is not proof a file exists; only the filesystem is.
+
+    Only valid when ComfyUI's output directory is visible to THIS machine.
+    main() enforces that; see the guard there for why it is not optional."""
     missing, empty, ok = [], [], []
-    for path in found:
+    for item in items:
+        path = os.path.join(comfy_output_dir, item["subfolder"], item["filename"])
         if not os.path.isfile(path):
             missing.append(path)
         elif os.path.getsize(path) == 0:
@@ -198,6 +232,57 @@ def verify_outputs(history_entry, comfy_output_dir, expect_outputs):
                          "files do not exist: %s" % missing)
     if empty:
         raise SystemExit("FAIL: these output files exist but are empty: %s" % empty)
+    return ok
+
+
+def verify_outputs_api(items, host, port, timeout=120):
+    """Confirm each claimed output by FETCHING IT BACK from ComfyUI's /view
+    endpoint and checking real bytes came out.
+
+    This exists for the remote-host case, where the generating machine's disk
+    is not visible here. It is deliberately a byte-level fetch rather than a
+    HEAD or an existence probe: /view returning 200 with a zero-length body is
+    exactly the silent-empty-output failure the disk check was written to
+    catch, so checking the status code alone would reintroduce it."""
+    missing, empty, ok = [], [], []
+    for item in items:
+        query = urllib.parse.urlencode({
+            "filename": item["filename"],
+            "subfolder": item["subfolder"],
+            "type": item["type"],
+        })
+        url = "http://%s:%s/view?%s" % (host, port, query)
+        label = "%s/%s" % (item["subfolder"], item["filename"]) if item["subfolder"] \
+            else item["filename"]
+        try:
+            blob = _http_bytes(url, timeout=timeout)
+        except Exception as exc:
+            missing.append("%s (%s)" % (label, exc))
+            continue
+        if not blob:
+            empty.append(label)
+        else:
+            ok.append("%s [%d bytes]" % (label, len(blob)))
+
+    if missing:
+        raise SystemExit("FAIL: ComfyUI reported completion but these outputs "
+                         "could not be fetched back from /view: %s" % missing)
+    if empty:
+        raise SystemExit("FAIL: these outputs fetched back as zero bytes: %s" % empty)
+    return ok
+
+
+def verify_outputs(history_entry, comfy_output_dir, expect_outputs,
+                   mode="disk", host="127.0.0.1", port="8188"):
+    """Turn ComfyUI's completion claim into verified evidence, by whichever
+    route can actually see the files."""
+    items = collect_output_items(history_entry)
+
+    if mode == "api":
+        ok = verify_outputs_api(items, host, port)
+    else:
+        ok = verify_outputs_disk(items, comfy_output_dir)
+
     if expect_outputs is not None and len(ok) != expect_outputs:
         raise SystemExit(
             "FAIL: expected %d output file(s), history reports %d: %s"
@@ -221,9 +306,18 @@ def main():
                     help="Path to a ComfyUI workflow exported in API format.")
     ap.add_argument("--comfy-host", default="127.0.0.1")
     ap.add_argument("--comfy-port", default="8188")
-    ap.add_argument("--comfy-output-dir", required=True,
-                    help="ComfyUI's own output/ folder on this machine, used "
-                         "to verify files it reports actually landed.")
+    ap.add_argument("--comfy-output-dir", default=None,
+                    help="ComfyUI's own output/ folder as seen from THIS "
+                         "machine, used to verify files it reports actually "
+                         "landed. Required for --verify-mode disk; ignored by "
+                         "--verify-mode api.")
+    ap.add_argument("--verify-mode", choices=("disk", "api"), default="disk",
+                    help="How to prove the outputs are real. 'disk' stats the "
+                         "files (correct when ComfyUI is local, or when its "
+                         "output dir is on a share this machine also mounts). "
+                         "'api' fetches each output back from ComfyUI's /view "
+                         "endpoint, which is the only route that works when "
+                         "ComfyUI runs on another machine.")
     ap.add_argument("--seed-base", type=int, default=0)
     ap.add_argument("--output-prefix", default="rr_comfyui")
     ap.add_argument("--expect-outputs", type=int, default=None,
@@ -238,6 +332,38 @@ def main():
     if urllib is None:
         log("FAIL: urllib is unavailable in this Python.")
         return 1
+
+    if args.verify_mode == "disk" and not args.comfy_output_dir:
+        log("FAIL: --verify-mode disk needs --comfy-output-dir. Pass it, or "
+            "use --verify-mode api to verify over HTTP instead.")
+        return 1
+
+    # A remote ComfyUI with a disk check is the dangerous combination: the
+    # script would stat a path on the WRONG MACHINE. That fails closed rather
+    # than passing a broken job, but it fails with "these output files do not
+    # exist", which reads as "generation is broken" when the truth is
+    # "verification is looking at the wrong disk". Someone would then debug the
+    # workflow for an hour. Name it at startup instead.
+    #
+    # It is a WARNING and not a hard error because one legitimate case exists:
+    # ComfyUI's output dir pointed at a share that both machines mount, where
+    # the path really is visible from here. Only the operator knows that, so
+    # this checks whether the directory is actually readable and decides on the
+    # evidence rather than on the hostname alone.
+    if args.verify_mode == "disk" and args.comfy_host not in LOOPBACK_HOSTS:
+        if os.path.isdir(args.comfy_output_dir):
+            log("NOTE: ComfyUI is remote (%s) but --comfy-output-dir exists "
+                "here, so it is presumably a shared path. Disk verification "
+                "will check THAT copy." % args.comfy_host)
+        else:
+            log("FAIL: ComfyUI is remote (%s) and --comfy-output-dir (%s) is "
+                "not readable from this machine, so a disk check would be "
+                "inspecting the wrong filesystem and would report missing "
+                "files for a generation that actually succeeded. Use "
+                "--verify-mode api, or point --comfy-output-dir at a share "
+                "both machines mount."
+                % (args.comfy_host, args.comfy_output_dir))
+            return 1
 
     if not wait_for_comfy(args.comfy_host, args.comfy_port):
         return 1
@@ -261,7 +387,9 @@ def main():
         try:
             entry = wait_for_history(args.comfy_host, args.comfy_port,
                                      prompt_id, args.timeout)
-            ok = verify_outputs(entry, args.comfy_output_dir, args.expect_outputs)
+            ok = verify_outputs(entry, args.comfy_output_dir,
+                                args.expect_outputs, mode=args.verify_mode,
+                                host=args.comfy_host, port=args.comfy_port)
             log("  PASS: %d output file(s) verified: %s" % (len(ok), ok))
         except SystemExit as exc:
             log(str(exc))

@@ -53,6 +53,39 @@ variant with a longer `Frozen_Minutes` for this render app/renderer
 combination; this repo does not ship farm configuration, so that change
 belongs in your farm's own config tree.
 
+## Running ComfyUI on a different machine, and how outputs get verified
+
+By default this script assumes ComfyUI is on the same machine and verifies
+outputs by looking at the filesystem: it stats every file ComfyUI claims it
+wrote and confirms each one exists and is non-empty. A "completed" status is a
+claim, not evidence.
+
+Pointing `--comfy-host` at another machine quietly breaks that, because the
+output directory is then on the OTHER machine's disk. Left alone the disk check
+reports "these output files do not exist" for a generation that actually
+succeeded, which reads as a broken workflow rather than a misdirected check.
+
+So there are two verification modes:
+
+- `--verify-mode disk` (default) stats the files. Correct when ComfyUI is
+  local, and also correct when its output directory is on a share this machine
+  mounts too. Requires `--comfy-output-dir`.
+- `--verify-mode api` fetches every output back from ComfyUI's `/view` endpoint
+  and checks real bytes came out. This is the only mode that works when
+  ComfyUI is on another machine and its disk is not visible here. It needs no
+  `--comfy-output-dir`.
+
+`api` mode deliberately downloads the bytes rather than checking a status code:
+`/view` answering 200 with a zero-length body is exactly the silent
+empty-output failure the disk check exists to catch, so a status-code check
+would reintroduce it.
+
+If you ask for a remote host with `disk` verification, the script decides on
+evidence rather than on the hostname: if the output directory is readable here
+it says so and proceeds (the shared-path case), and if it is not it refuses at
+startup and names the real reason instead of failing later as a phantom
+missing file.
+
 ## The workflow file
 
 Export from ComfyUI's UI using **Save (API format)**, not the plain Save (a
