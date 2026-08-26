@@ -41,12 +41,31 @@ def farm_status(client):
         "threads_rendering": rendering,
         "total_cores": total_cores,
         "avg_cpu_usage": avg_cpu,
-        "clients": clients,
+        # One line per node. The full per-thread dump is list_clients' job;
+        # a "one-glance" summary that repeats it just bloats every status check.
+        "clients": [
+            {
+                "name": c.get("name"),
+                "enabled": c.get("enabled"),
+                "rendering": sum(1 for t in c.get("threads", []) if t.get("is_rendering")),
+                "rendering_jobs": sorted({t.get("job_id") for t in c.get("threads", [])
+                                          if t.get("is_rendering") and t.get("job_id")}),
+                "cpu_usage": c.get("cpu_usage"),
+                "gpu_usage": c.get("gpu_usage"),
+            }
+            for c in clients
+        ],
     }
 
 
 def _resolve_client_indices(tcp, names):
-    """Map client names to their position index in the current client list."""
+    """Map client names to their position index in the current client list.
+
+    Case-insensitive: node names render as e.g. 'Ws-02-Rtx4080' but people type
+    them lowercase. Returns ``(idx, resolved, unresolved)`` — callers surface
+    ``unresolved`` rather than silently acting on the subset that matched.
+    """
+    wanted = {str(n).casefold(): str(n) for n in names}
     idx, resolved = [], []
     clients = tcp.clients
     for i in range(clients.count()):
@@ -55,10 +74,11 @@ def _resolve_client_indices(tcp, names):
             cname = c.name()
         except Exception:
             continue
-        if cname in names:
+        if cname.casefold() in wanted:
             idx.append(i)
             resolved.append(cname)
-    return idx, resolved
+            wanted.pop(cname.casefold())
+    return idx, resolved, list(wanted.values())
 
 
 def client_command(client, client_names, action, confirm=False):
@@ -72,20 +92,28 @@ def client_command(client, client_names, action, confirm=False):
 
         if not tcp.clientGetList():
             raise RuntimeError("clientGetList failed: " + tcp.errorMessage())
-        idx, resolved = _resolve_client_indices(tcp, set(client_names))
+        idx, resolved, unresolved = _resolve_client_indices(tcp, set(client_names))
         if not idx:
             return {"error": f"None of the given clients were found: {client_names}"}
 
         if action in DESTRUCTIVE_CLIENT and not confirm:
-            return {
+            out = {
                 "status": "preview_only",
                 "action": action,
                 "would_affect": resolved,
                 "note": "Disruptive action. Re-call with confirm=true to execute.",
             }
+            if unresolved:
+                out["unresolved"] = unresolved
+            return out
 
         if not tcp.clientSendCommand(idx, cmds[action], ""):
             raise RuntimeError("clientSendCommand failed: " + tcp.errorMessage())
-        return {"status": "ok", "action": action, "affected": resolved}
+        out = {"status": "ok", "action": action, "affected": resolved}
+        if unresolved:
+            out["status"] = "partial"
+            out["unresolved"] = unresolved
+            out["note"] = "Some client names were not found; the action was NOT applied to those."
+        return out
 
     return client.call(fn)
