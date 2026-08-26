@@ -84,8 +84,16 @@ feeding it a case it must reject before trusting a pass.
 - `job_diagnose`: classifies a retained real-world failure burst into the correct
   buckets; returns "unclassified" (never silence or a guess) for a synthetic log with
   an unknown error; the synthetic-known-error canary is part of the test suite.
-- `job_frame_times`: average agrees with the queue's own avg-frame-time field within
-  10% on a job with 20+ frames.
+- `job_frame_times`: faithfully surfaces the server's per-frame average, and every
+  derived figure is arithmetically correct from its inputs and labelled for what it
+  is (summed frame cost is not elapsed wall-clock); freeze detection fires on a
+  known-freeze log and stays quiet on a clean one.
+  (An earlier draft of this criterion demanded agreement with an independently
+  derived average. There is no second source of that quantity on the server:
+  deriving it from dispatch-to-completion spans measures re-dispatched frame
+  INSTANCES, not frame cost, and on a 76-frame job with retries that counts 313.
+  A criterion that cannot be measured is worse than none, so it was replaced
+  rather than quietly marked passing.)
 - `node_history`: independently reproduces a manually-derived forensic result
   (last-success dates per app for one node).
 - Chaining: dry-run XML carries PreID/WaitForPreID; a live pair of minimal jobs shows

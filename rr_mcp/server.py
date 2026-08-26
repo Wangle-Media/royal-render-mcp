@@ -10,6 +10,7 @@ from typing import Optional
 from mcp.server.fastmcp import FastMCP
 
 from . import clients as _clients
+from . import diagnostics as _diag
 from . import jobs as _jobs
 from . import submit as _submit
 from .rr_client import get_client
@@ -47,7 +48,7 @@ def get_job(job_id: str) -> dict:
 def get_job_log(job_id: str, kind: str = "post", tail: int = 200, contains: str = "") -> dict:
     """Read a job's RR render/script log (from rrJobdata\\<folder>\\log).
 
-    kind: 'post' (post-render/finished scripts — includes the previews stdout),
+    kind: 'post' (post-render/finished scripts - includes the previews stdout),
     'render' (the per-frame render log), 'finished', or 'all'.
     Use contains to filter lines (e.g. 'OIIO' or 'ffmpeg'), tail for the last N lines.
     """
@@ -64,6 +65,63 @@ def list_clients(include_threads: bool = True) -> dict:
 def farm_status() -> dict:
     """One-glance farm summary: nodes online, threads rendering, cores, average CPU."""
     return _clients.farm_status(get_client())
+
+
+# -------------------------------------------------------------------- diagnostics
+@mcp.tool()
+def job_events(job_id: str, limit: int = 200, failures_only: bool = False) -> dict:
+    """Ordered event timeline for one job: dispatches, completions, errors and
+    aborts with timestamps and the node each came from. The raw material for
+    "why is this shot late".
+
+    Set failures_only=true to drop routine bookkeeping. Note the 'event' label is
+    an observational name for the log entry's numeric id and is NOT authoritative
+    (the same id appears with different meanings); 'text' is what decides.
+    """
+    return _diag.job_events(get_client(), job_id, limit, failures_only)
+
+
+@mcp.tool()
+def job_diagnose(job_id: str = "", project: str = "", scene_contains: str = "",
+                 user: str = "", status: str = "all", limit: int = 200) -> dict:
+    """Classify a job's (or a filtered set's) failures into a cause taxonomy:
+    NETWORK/UNC, DISK/SPACE, MEMORY, CRASH/FROZE, GPU/DRIVER, LICENSE,
+    RENDER/APP, plus 'unclassified' for genuine failures the taxonomy does not
+    recognise. Tallies per node, with sample messages.
+
+    Failures are decided by log TEXT, never by the numeric event id, and routine
+    job management (checks, dispatches, deliberate preemption) is excluded rather
+    than counted as faults.
+    """
+    return _diag.job_diagnose(get_client(), job_id, project, scene_contains,
+                              user, status, limit)
+
+
+@mcp.tool()
+def job_frame_times(job_id: str = "", project: str = "", scene_contains: str = "",
+                    user: str = "", status: str = "all", limit: int = 100) -> dict:
+    """Per-frame render timing and freeze events, for sizing freeze timeouts and
+    capacity planning. Returns each job's average frame seconds plus a summary
+    with the slowest observed frame, which is the FLOOR any freeze timeout must
+    clear to avoid aborting healthy renders.
+    """
+    return _diag.job_frame_times(get_client(), job_id, project, scene_contains,
+                                 user, status, limit)
+
+
+@mcp.tool()
+def node_history(node: str = "", app_contains: str = "", max_logs: int = 400) -> dict:
+    """Per-node render outcomes from the farm's retained job logs: how often a
+    machine has actually completed renders, when it last succeeded and last
+    failed, filterable by render app or renderer.
+
+    Script-phase logs (pre/post/finished) are counted separately and never as
+    render successes: a node can keep running post scripts long after it stopped
+    rendering, and conflating the two reports a broken node as healthy. Reads
+    RETAINED logs only, so absence of an old success is not proof it never
+    happened.
+    """
+    return _diag.node_history(get_client(), node, app_contains, max_logs)
 
 
 # ------------------------------------------------------------------------ job control
@@ -87,7 +145,7 @@ def job_command(job_ids: list[str], action: str, confirm: bool = False) -> dict:
 @mcp.tool()
 def rerun_scripts(job_ids: list[str], kind: str = "post") -> dict:
     """Re-run a finished job's post-render (kind='post') or finished (kind='finished')
-    scripts — e.g. to regenerate previews or A/B a post-script change. Re-runs ALL
+    scripts - e.g. to regenerate previews or A/B a post-script change. Re-runs ALL
     scripts of that phase, so ShotGrid/publish steps run again too.
     """
     return _jobs.rerun_scripts(get_client(), job_ids, kind)
@@ -105,8 +163,8 @@ def set_job_settings(
     abort_lower_priority: Optional[bool] = None,
 ) -> dict:
     """Modify settings for one or more jobs: priority, frame range, division,
-    max_clients (the 'maximum clients at a time' cap — set 1 to keep a job on a
-    single node), and abort_lower_priority ('abort jobs with lower priority' —
+    max_clients (the 'maximum clients at a time' cap - set 1 to keep a job on a
+    single node), and abort_lower_priority ('abort jobs with lower priority'  - 
     with a high priority this PREEMPTS running lower-priority jobs on the
     clients this job can use; their in-flight frames re-render later)."""
     return _jobs.set_job_settings(
@@ -157,7 +215,7 @@ def submit_job(
     Submission goes through rrSubmitterconsole so the farm's on-submission
     plugins run. On farms where those hooks register jobs with production
     tracking, `project` (and usually `custom_seq`/`custom_shot`) must name
-    entities that tracking system knows, or the submission is rejected — the
+    entities that tracking system knows, or the submission is rejected - the
     hook's rejection text comes back in `output`. Note the hooks' side effects
     are real: a successful submit may create tracking entities.
     """
