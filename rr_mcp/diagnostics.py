@@ -30,7 +30,9 @@ from .rrmods import rr_modules
 # operationally actionable causes are tested before the generic ones.
 CATEGORIES = [
     ("NETWORK/UNC", re.compile(
-        r"unc|network|share|drive|disconnect|file ?server|"
+        # The word boundary on "drive" is load-bearing: without it this matches
+        # inside "driver" and files every GPU driver fault as a network problem.
+        r"unc|network|share|\bdrive\b|disconnect|file ?server|"
         r"cannot (access|open|read|write)|no such file|path not found|"
         r"timed? out|timeout|connection|0x800", re.I)),
     ("DISK/SPACE", re.compile(r"disk|space|no room|full", re.I)),
@@ -50,7 +52,11 @@ CATEGORIES = [
 # failure-shaped words ("revert assignment", "reset & delete frames").
 FAIL_RX = re.compile(
     r"\berror\b|\babort|crash|frozen|froze|unc|no .*space|out of mem|"
-    r"assignment (lost|wrong)|failed|denied", re.I)
+    r"assignment (lost|wrong)|failed|denied|"
+    # A refused license reads "Could not activate" and contains none of the
+    # words above, so without these a license failure was never even considered
+    # for classification and vanished from every report.
+    r"licen|could not|cannot |unable to", re.I)
 ROUTINE_RX = re.compile(
     r"check (end|start)|first check|job (was )?(finished|submitted)|"
     r"all frames (done|deleted)|reset & delete|settings changed|"
@@ -388,7 +394,8 @@ def job_frame_times(client, job_id="", project="", scene_contains="", user="",
 # Render logs are named like "MMDD_HHMMS___NN_<ClientName>[_suffix].txt"; the
 # suffix marks a phase (crash/abort/pre/post/finished) rather than a render.
 _LOG_NAME_RX = re.compile(
-    r"^(?P<stamp>\d{4}_\d{5})_+\d*_?(?P<client>[A-Za-z0-9\-]+?)(?P<suffix>_[A-Za-z]+)?\.txt$")
+    r"^(?P<stamp>\d{4}_\d{5})_+\d*_?(?P<client>[A-Za-z0-9\-]+)"
+    r"(?P<suffix>(?:_[A-Za-z0-9]+)*)\.txt$")
 _SUCCESS_RX = re.compile(r"job task completed successfully", re.I)
 _FAILED_RX = re.compile(
     r"application crashed|no new frame found|could not activate|"
@@ -441,7 +448,10 @@ def node_history(client, node="", app_contains="", max_logs=400, rr_root=None):
             # a node as healthy at an app it has not actually rendered in weeks.
             # Observed suffixes: none/_C/_A are render attempts (plain, crash,
             # abort); _P/_F and _tB_* are script phases.
-            phase = suffix.strip("_").upper()
+            # A node name carries no underscores, so every trailing "_X" is a
+            # marker and real logs carry more than one ("_tB_F"). The PHASE is
+            # the last marker; taking the whole suffix misreads those entirely.
+            phase = (suffix.rsplit("_", 1)[-1] if suffix else "").upper()
             is_render = phase in ("", "C", "A")
             try:
                 with open(path, "rb") as fh:
