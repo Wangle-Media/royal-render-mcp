@@ -70,6 +70,54 @@ operators otherwise rebuild as one-off scripts per show:
   belong to the tracking system's own tooling, composed with this server at the
   agent level rather than baked in.
 
+## Acceptance criteria
+
+A phase is DONE only when its criteria pass against a live queue, not merely in code
+review. Two standing rules inherited from how this server's bugs were actually found:
+verify the OUTCOME (read the value back from the farm, list the destination, compare
+timestamps), never the call's exit status; and prove every new check CAN fail by
+feeding it a case it must reject before trusting a pass.
+
+**Phase 1**
+- `job_events`: for a finished job, returns an ordered timeline whose submitted /
+  received / finished timestamps match the job's rrControl log lines.
+- `job_diagnose`: classifies a retained real-world failure burst into the correct
+  buckets; returns "unclassified" (never silence or a guess) for a synthetic log with
+  an unknown error; the synthetic-known-error canary is part of the test suite.
+- `job_frame_times`: average agrees with the queue's own avg-frame-time field within
+  10% on a job with 20+ frames.
+- `node_history`: independently reproduces a manually-derived forensic result
+  (last-success dates per app for one node).
+- Chaining: dry-run XML carries PreID/WaitForPreID; a live pair of minimal jobs shows
+  the second WAITING until the first finishes, then both are deleted and the queue is
+  verified clean.
+- Custom fields: every documented field round-trips into the exported XML verbatim.
+- Unit tests: green in the pinned venv; suite includes at least one deliberately
+  broken fixture per subsystem proving the tests can fail.
+
+**Phase 2**
+- `assign_clients`: assignment written to a self-submitted test job is read back from
+  the job's stored client list per node; no job not created by the test is modified.
+- Submit presets: dry-run XML validated field-by-field; one live submission only on a
+  designated test target, deleted after, queue verified clean.
+- Node triage: report reproduces the known per-node failure history and names the
+  bucket (license vs crash vs memory) per failure window.
+
+**Phase 3**
+- Comp submission dry-run XML carries saver/channel output fields; version resolution
+  picks the highest on-disk version in a fixture tree, including gap cases.
+- Publish-plugin guard verified present in the farm config source (read, not assumed);
+  if absent, the fix is committed for review, never hot-patched onto the live share.
+
+**Phase 4**
+- MRQ dry-run XML validates renderer/license/preset/sequence fields.
+- False-missing detector flags a synthetic re-dispatch pattern (same-second requeue
+  after completion) and stays quiet on a clean history.
+
+**Phase 5**
+- Version tag + changelog; README runbook walks install -> selftest -> one live query
+  on a fresh machine without consulting anything outside the repo.
+
 ## Sequencing rationale
 
 Phase 1 first because every later phase consumes it. Phase 2 next wherever C4D is
