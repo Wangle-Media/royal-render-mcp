@@ -88,6 +88,25 @@ missing file.
 
 ## The workflow file
 
+This script fills in `{wedge}`, `{seed}` and `{output_prefix}` itself, once per
+wedge. **Everything else in the template is passed with `--set NAME=VALUE`**,
+repeatable, so the script needs no opinion about what a prompt, a resolution or
+a step count means:
+
+    --set prompt="a slow aerial push over a forest" --set width=480 --set steps=10
+
+The value is inserted verbatim, so a placeholder used where JSON expects a
+string needs its quotes in the template (`"text": "{prompt}"`), and one used as
+a number must be bare (`"width": {width}`).
+
+`--set` refuses the three generated names. Overriding `{seed}` or
+`{output_prefix}` would give every wedge in a range the same seed and the same
+output filename, so a multi-wedge job would silently overwrite its own results
+and still report success.
+
+A placeholder you forget is named at startup rather than surfacing as a JSON
+parse error pointing at a character offset.
+
 Export from ComfyUI's UI using **Save (API format)**, not the plain Save (a
 different schema the /prompt endpoint does not accept). The exported JSON is
 treated as a **text template**: `{seed}`, `{wedge}`, and `{output_prefix}`
