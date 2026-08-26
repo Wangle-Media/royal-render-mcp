@@ -9,7 +9,7 @@ _cache = {}
 
 
 def rr_modules():
-    """Return ``(rrLib, rrJob)`` — the core Royal Render modules."""
+    """Return ``(rrLib, rrJob)`` - the core Royal Render modules."""
     if "lib" not in _cache:
         from rr_python_utils.load_rrlib import rrLib  # noqa: E402
         import rrJob  # noqa: E402

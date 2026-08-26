@@ -13,7 +13,7 @@ def _set_filter(tcp, user="", project="", contains="", status="all", render_app=
 
     jobList_SetFilter4's real signature is
     ``(user, project, renderApp, rendertype, ageHours, contains, invert, filter)``
-    — an earlier version of this function passed ``project`` into the renderApp
+    - an earlier version of this function passed ``project`` into the renderApp
     slot, so project filtering silently matched nothing. ``user`` and ``project``
     are EXACT matches (RR-side); ``contains`` is substring word-match over the
     scene, with include/exclude words like ``'shot34 beauty -background'``.
@@ -78,7 +78,7 @@ def _resolve_ids(tcp, id_strs):
     """Map RR short-id strings (e.g. '{85Ob}') to numeric IDs.
 
     Returns ``(numeric, resolved, unresolved)``. Callers must surface
-    ``unresolved`` — acting on the subset that resolved while staying silent
+    ``unresolved`` - acting on the subset that resolved while staying silent
     about the rest turns a typo into a command quietly applied to fewer jobs
     than the caller asked for.
     """
@@ -170,7 +170,7 @@ def set_job_settings(client, job_ids, priority=None, seq_start=None, seq_end=Non
         if abort_lower_priority is not None:
             # "Abort jobs with lower priority": boolean rrOption. Combined with a
             # high priority this PREEMPTS running lower-priority jobs on the
-            # clients this job can use — their in-flight frames are aborted and
+            # clients this job can use - their in-flight frames are aborted and
             # re-rendered later.
             oid = rrJob._RROptions.rroAbortLowJobs
             values.rrOption_Set(oid, bool(abort_lower_priority))
@@ -226,7 +226,7 @@ _LOG_MAX_BYTES = 2 * 1024 * 1024
 def get_job_log(client, job_id, kind="post", tail=200, contains=""):
     r"""Read a job's RR render/script log from `%RR_ROOT%\rrJobdata\<folder>\log\`.
 
-    kind: post (post-render/finished scripts — holds the previews stdout) |
+    kind: post (post-render/finished scripts - holds the previews stdout) |
     render (the per-frame render log) | finished | all.
     Returns the tail of the newest matching log, optionally filtered by `contains`
     (e.g. "OIIO" to see just the previews colour/timing lines).

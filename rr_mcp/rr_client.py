@@ -7,7 +7,7 @@ Design constraints (learned from the RR SDK):
 * The ``tcp`` object does not hold an open socket; each command reconnects internally.
   We cache one ``tcp`` per process and drop it on error so the next call reconnects.
 * RR modules can only be imported once ``%RR_ROOT%/SDK/External/Python`` is on
-  ``sys.path`` — we do that in ``__init__``.
+  ``sys.path`` - we do that in ``__init__``.
 """
 
 import contextlib
@@ -140,14 +140,14 @@ class RRClient:
 
         A fresh ``tcp`` per call is deliberate, not waste. The tcp object keeps a
         client-side cache of job data, and ``jobList_GetInfo`` only (re)fetches
-        records matching the CURRENT filter — so on a reused connection, a
+        records matching the CURRENT filter - so on a reused connection, a
         ``contains`` query silently under-matches anything the connection has not
         fetched full info for before. Measured on a live queue: a connection whose
         first fetch was status-filtered answered a scene-substring query with 1
         match where a fresh connection answered 6, and ``getJobInfo`` returned
         ``None`` (serialized as all-null rows) for every job outside that first
         filter. The cache cannot be flushed through the public API, and a second
-        connection costs ~0.2s — far below any render-farm operation. Correctness
+        connection costs ~0.2s - far below any render-farm operation. Correctness
         over an invisible cache.
 
         Exceptions are re-raised rather than retried, to avoid double-executing

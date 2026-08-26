@@ -2,7 +2,7 @@
 
 An [MCP](https://modelcontextprotocol.io) server that lets an AI assistant (Claude
 Code, Claude Desktop, etc.) monitor and drive a [Royal Render](https://www.royalrender.de)
-render farm — query the queue, control jobs and render nodes, and submit new jobs —
+render farm - query the queue, control jobs and render nodes, and submit new jobs  - 
 through natural language.
 
 It wraps Royal Render's official Python API (`libpyRR`) and exposes it as MCP tools
@@ -12,13 +12,13 @@ over stdio.
 
 - **Royal Render 9.x installed and configured** on the machine running the server
   (the `RR_ROOT` environment variable must be set by `rrWorkstationInstaller`).
-- **Python 3.11** — `libpyRR` is a version-locked native module; this build targets
+- **Python 3.11** - `libpyRR` is a version-locked native module; this build targets
   the `libpyRR311` binary that ships with RR 9.1.
 - Network access to your `rrServer`.
 
 ## Install
 
-Create the virtualenv on a **local disk**, not on a Dropbox/network share — pip into
+Create the virtualenv on a **local disk**, not on a Dropbox/network share - pip into
 a synced folder is extremely slow and pollutes Dropbox with thousands of files.
 
 ```bash
@@ -101,7 +101,7 @@ RR_PASSWORD=<password>
 | --- | --- |
 | `list_jobs` | List/filter the queue by user, project, scene, or status (`user`/`project` are exact; `scene_contains` is substring with include/exclude words) |
 | `get_job` | Full details for one job (by RR short id, e.g. `{85Ob}`) |
-| `get_job_log` | Read a job's render/script log (`rrJobdata\<folder>\log`); `kind`: `post` \| `render` \| `finished` \| `all` — e.g. `contains="OIIO"` for the previews colour/timing lines |
+| `get_job_log` | Read a job's render/script log (`rrJobdata\<folder>\log`); `kind`: `post` \| `render` \| `finished` \| `all` - e.g. `contains="OIIO"` for the previews colour/timing lines |
 | `list_clients` | All render nodes: hardware, status, per-thread activity |
 | `farm_status` | One-glance summary: nodes online, threads rendering, cores, CPU |
 | `job_command` | `enable`/`disable`/`restart`/`clear_errors`/`approve`/`disapprove` and (confirm-gated) `delete`/`abort`/`reset_delete_frames` |

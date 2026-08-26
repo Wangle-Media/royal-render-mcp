@@ -11,7 +11,7 @@ def job_command_map(rrJob):
         "clear_errors": L.lClearErrormessages,
         "approve": L.lApproveMain,
         "disapprove": L.lDisApproveMain,
-        # destructive — require confirm=True
+        # destructive - require confirm=True
         "delete": L.lDelete,
         "abort": L.lAbort,
         "reset_delete_frames": L.lResetNDeleteFrames,
@@ -28,7 +28,7 @@ def client_command_map(rrLib):
         "disable": C.cDisable,
         "reload_config": C.cReloadAllConfig,
         "wake": C.cWOL,
-        # destructive — require confirm=True
+        # destructive - require confirm=True
         "restart_client": C.cRestartClientExe,
         "reboot": C.cRestartMachine,
         "shutdown": C.cShutdownMachine,
