@@ -47,7 +47,20 @@ def submit_job(
             render_app.setVersionBoth(str(app_version))
         render_app.rendererName = renderer or ""
 
-        job = rrSubmitLib.createEmptyJob2(scene_file, _SCRIPT_VERSION)
+        # Build the job as a _JobSubmitter, not via createEmptyJob2 (which returns a
+        # _JobBasics). exportJobAsXml_MultiAdd requires a _JobSubmitter, and the
+        # Submitter's getJob() downcasts whatever it stored back to _JobBasics, so a
+        # job must be exported from the object we constructed, never from getJob().
+        # _JobSubmitter subclasses _JobBasics, so addJob/submitJobs accept it too.
+        # Mirrors createEmptyJob2's observable init: sceneName and sceneDatabaseDir
+        # both carry the scene path, plus the submitter plugin version string.
+        job = rrJob._JobSubmitter()
+        job.sceneName = scene_file
+        job.sceneDatabaseDir = scene_file
+        try:
+            job.rrSubmitterPluginVersion = _SCRIPT_VERSION
+        except AttributeError:
+            pass  # read-only in some libpyRR builds; cosmetic either way
         job.renderApp = render_app
         if layer:
             job.layer = layer
@@ -72,9 +85,11 @@ def submit_job(
                 tempfile.gettempdir(),
                 "rrMCP_dryrun_" + now.strftime("%m%d%H%M%S") + ".xml",
             )
+            # Export the _JobSubmitter we built, NOT submitter.getJob(j): getJob()
+            # returns a _JobBasics downcast, which MultiAdd rejects (Boost signature
+            # mismatch, seen on libpyRR 9.1.13).
             rrJob.exportJobAsXml_MultiStart()
-            for j in range(submitter.getJobCount()):
-                rrJob.exportJobAsXml_MultiAdd(submitter.getJob(j), False)
+            rrJob.exportJobAsXml_MultiAdd(job, False)
             if not rrJob.exportJobAsXml_MultiEnd(xml_path, False, False):
                 raise RuntimeError("Unable to export job as XML: " + xml_path)
             return {"status": "dry_run", "xml": xml_path}
