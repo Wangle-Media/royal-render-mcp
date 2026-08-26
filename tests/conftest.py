@@ -264,7 +264,7 @@ def fake_rr(monkeypatch):
     )
     rrLib = types.SimpleNamespace(_filterIDs=FakeFilterIDs)
 
-    for mod in ("rr_mcp.jobs", "rr_mcp.diagnostics", "rr_mcp.clients"):
+    for mod in ("rr_mcp.jobs", "rr_mcp.diagnostics", "rr_mcp.clients", "rr_mcp.submit"):
         if mod in sys.modules:
             monkeypatch.setattr(sys.modules[mod], "rr_modules",
                                 lambda: (rrLib, rrJob), raising=False)

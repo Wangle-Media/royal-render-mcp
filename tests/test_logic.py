@@ -395,3 +395,40 @@ def test_unknown_preset_is_an_error_not_a_guess():
     from rr_mcp import presets as P
 
     assert "error" in P.build_spec("no-such-preset", "//s/x.blend")
+
+
+class _FakeJobSubmitter:
+    """Minimal double for the real _JobSubmitter: submit.py._build_job only
+    ever SETS attributes and calls waitForPreID_set/customDataSet_Str/clear,
+    so a plain object that accepts arbitrary attributes and no-ops those
+    calls is sufficient without dragging in the full native class shape."""
+
+    def waitForPreID_set(self, index, value):
+        pass
+
+    def customDataSet_Str(self, key, value):
+        pass
+
+
+class _FakeRenderAppBasic:
+    def clear(self):
+        pass
+
+    def setVersionBoth(self, v):
+        pass
+
+
+def test_seq_start_zero_is_not_coerced_to_one():
+    """seq_start=0 is a legitimate 0-based range (a wedge index, a frame-0
+    Execute job). '0 or 1' silently turns it into 1 because 0 is falsy; this
+    shipped that way and a dry-run submission caught it."""
+    from rr_mcp import submit as S
+
+    fake_rrJob = type("rrJob", (), {
+        "_JobSubmitter": _FakeJobSubmitter,
+        "_RenderAppBasic": _FakeRenderAppBasic,
+    })
+    job = S._build_job(fake_rrJob, {"scene_file": "//s/x.bat", "app": "Execute",
+                                    "seq_start": 0, "seq_end": 2})
+    assert job.seqStart == 0
+    assert job.seqEnd == 2

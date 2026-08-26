@@ -44,6 +44,23 @@ PRESETS = {
         "submitter_params": {},
         "note": "Blender, Cycles by default.",
     },
+    "comfyui": {
+        "app": "Execute",
+        # "Renderer" doubles as the client-group auto-match key: Royal
+        # Render's rrSubmitter auto-assigns a job to a client group named
+        # "<App>_<Renderer>" if one exists (e.g. "Execute_ComfyUI"). Creating
+        # that group, with only the ComfyUI-capable node(s) as members, is
+        # what keeps a ComfyUI job off machines that do not have it installed
+        # -- see integrations/comfyui/README.md. Until that group exists, a
+        # job submitted with this preset runs unrestricted like any other
+        # Execute job (graceful degradation, not a hard dependency).
+        "renderer": "ComfyUI",
+        "required_licenses": "",
+        "submitter_params": {},
+        "note": ("Run integrations/comfyui/comfyui_execute.bat as the scene. "
+                "See integrations/comfyui/README.md for the client-group "
+                "prerequisite and the frame-range-as-wedges convention."),
+    },
     "execute": {
         "app": "Execute",
         "renderer": "Once",

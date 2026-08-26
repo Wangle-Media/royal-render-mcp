@@ -65,9 +65,16 @@ def _build_job(rrJob, spec):
         job.layer = g("layer")
     if g("image_output"):
         job.imageFileName = str(g("image_output")).replace("\\", "/")
-    job.seqStart = int(g("seq_start", 1) or 1)
-    job.seqEnd = int(g("seq_end", 1) or 1)
-    job.seqStep = int(g("seq_step", 1) or 1)
+    # `or 1` here would silently turn a genuine seq_start=0 into 1: 0 is
+    # falsy, so "0 or 1" evaluates to 1. Frame/wedge ranges that legitimately
+    # start at 0 are common (a 0-based wedge index, an Execute job counting
+    # from 0), so default only on a true None.
+    seq_start = g("seq_start")
+    seq_end = g("seq_end")
+    seq_step = g("seq_step")
+    job.seqStart = int(seq_start) if seq_start is not None else 1
+    job.seqEnd = int(seq_end) if seq_end is not None else 1
+    job.seqStep = int(seq_step) if seq_step is not None else 1
     if g("priority") is not None:
         job.priority = int(g("priority"))
     if g("division"):
