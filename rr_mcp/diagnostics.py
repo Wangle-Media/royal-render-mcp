@@ -401,6 +401,25 @@ _FAILED_RX = re.compile(
     r"application crashed|no new frame found|could not activate|"
     r"executable returned with an error|error: executable crashed", re.I)
 
+# A silent alias for "no license granted", learned from job {TFS- } (Pandora 2020,
+# Sh0044 LGT, 2026-09-04): Cinema 4D 2026 + Redshift crashed with a generic
+# ACCESS_VIOLATION on two different GPU models (RTX 4090 and RTX 5070) at
+# unrelated frame ranges. Two different GPUs failing identically pointed away
+# from hardware. Root cause, confirmed outside these logs: the Redshift/C4D
+# license was not assigned to those nodes and needed reassigning/refreshing in
+# the Maxon licensing setup. The one place that showed it was this line, which
+# C4D prints in every render log's startup header (not just crash reports):
+#
+#     LicenseFlags = ""
+#
+# Empty means no license flags were obtained for that render session at all -
+# direct evidence from the app itself, independent of and more reliable than
+# the crash text that follows minutes later. `classify()` in this module never
+# sees it, because job_diagnose only reads RR's short internal event strings,
+# never the render log body. This node_history scan does read the render log
+# body, so that is where the check lives.
+_LICENSE_FLAG_EMPTY_RX = re.compile(r'LicenseFlags\s*=\s*""')
+
 
 def node_history(client, node="", app_contains="", max_logs=400, rr_root=None):
     """Per-node render outcomes read from the farm's retained job logs.
@@ -439,7 +458,8 @@ def node_history(client, node="", app_contains="", max_logs=400, rr_root=None):
         found = found[:max_logs]
 
         per_node = defaultdict(
-            lambda: {"success": [], "failure": [], "other": 0, "script_phase": 0})
+            lambda: {"success": [], "failure": [], "other": 0, "script_phase": 0,
+                     "license_flag_empty": 0})
         scanned = 0
         for mtime, path, name, cname, suffix in found:
             # A node that only ever ran PRE/POST/FINISHED SCRIPT phases has not
@@ -469,10 +489,14 @@ def node_history(client, node="", app_contains="", max_logs=400, rr_root=None):
             if app_contains and app_contains.lower() not in (app + " " + renderer).lower():
                 continue
             when = datetime.datetime.fromtimestamp(mtime).strftime("%Y-%m-%d %H:%M")
-            rec = {"when": when, "log": name, "app": app, "renderer": renderer}
+            license_flag_empty = bool(_LICENSE_FLAG_EMPTY_RX.search(text))
+            rec = {"when": when, "log": name, "app": app, "renderer": renderer,
+                   "license_flag_empty": license_flag_empty}
             if not is_render:
                 per_node[cname]["script_phase"] += 1
                 continue
+            if license_flag_empty:
+                per_node[cname]["license_flag_empty"] += 1
             if _FAILED_RX.search(text):
                 per_node[cname]["failure"].append(rec)
             elif _SUCCESS_RX.search(text):
@@ -488,6 +512,7 @@ def node_history(client, node="", app_contains="", max_logs=400, rr_root=None):
                 "render_failures": len(fail),
                 "inconclusive": d["other"],
                 "script_phase_only_logs": d["script_phase"],
+                "license_flag_empty_logs": d["license_flag_empty"],
                 "last_success": succ[0] if succ else None,
                 "last_failure": fail[0] if fail else None,
                 "recent_successes": succ[:5],
@@ -501,7 +526,12 @@ def node_history(client, node="", app_contains="", max_logs=400, rr_root=None):
             "note": ("Read from RETAINED logs only: a node's older successes may have "
                      "been purged with their jobs, so absence here is not proof a node "
                      "never succeeded." + (" Raise max_logs: the scan hit its cap."
-                                           if truncated else "")),
+                                           if truncated else "") +
+                     " license_flag_empty_logs counts render logs whose C4D startup "
+                     "header showed LicenseFlags = \"\" (no license obtained for that "
+                     "session) - if this is nonzero alongside crashes, suspect a "
+                     "license not assigned/refreshed on that node before suspecting "
+                     "hardware, see {TFS- } 2026-09-04."),
         }
 
     return client.call(fn)
@@ -548,11 +578,21 @@ def node_triage(client, project="", scene_contains="", user="", status="all",
         dominant = max(buckets.items(), key=lambda kv: kv[1])[0] if buckets else None
         if dominant:
             reasons.append("queue failures mostly %s" % dominant)
+        license_flag_empty = h.get("license_flag_empty_logs", 0)
+        if license_flag_empty and fail:
+            # See _LICENSE_FLAG_EMPTY_RX: this overrides the hardware-sounding
+            # verdict above, because that verdict is inferred from failure COUNT
+            # alone and cannot tell a bad GPU from a missing license.
+            reasons.append(
+                "%d of its render logs show LicenseFlags = \"\" (no license "
+                "obtained) - check Redshift/C4D license assignment on this node "
+                "before treating it as a hardware fault" % license_flag_empty)
         nodes[name] = {
             "verdict": verdict,
             "reasons": reasons,
             "render_successes": succ,
             "render_failures": fail,
+            "license_flag_empty_logs": license_flag_empty,
             "last_success": h.get("last_success"),
             "last_failure": h.get("last_failure"),
             "queue_failure_buckets": buckets,
