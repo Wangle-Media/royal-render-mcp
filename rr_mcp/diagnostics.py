@@ -401,14 +401,14 @@ _FAILED_RX = re.compile(
     r"application crashed|no new frame found|could not activate|"
     r"executable returned with an error|error: executable crashed", re.I)
 
-# A silent alias for "no license granted", learned from job {TFS- } (Pandora 2020,
-# Sh0044 LGT, 2026-09-04): Cinema 4D 2026 + Redshift crashed with a generic
-# ACCESS_VIOLATION on two different GPU models (RTX 4090 and RTX 5070) at
-# unrelated frame ranges. Two different GPUs failing identically pointed away
-# from hardware. Root cause, confirmed outside these logs: the Redshift/C4D
-# license was not assigned to those nodes and needed reassigning/refreshing in
-# the Maxon licensing setup. The one place that showed it was this line, which
-# C4D prints in every render log's startup header (not just crash reports):
+# A silent alias for "no license granted", learned from a production incident
+# (2026-09-04): Cinema 4D + Redshift crashed with a generic ACCESS_VIOLATION on
+# two different GPU models at unrelated frame ranges. Two different GPUs
+# failing identically pointed away from hardware. Root cause, confirmed
+# outside these logs: the Redshift/C4D license was not assigned to those nodes
+# and needed reassigning/refreshing in the Maxon licensing setup. The one
+# place that showed it was this line, which C4D prints in every render log's
+# startup header (not just crash reports):
 #
 #     LicenseFlags = ""
 #
@@ -531,7 +531,7 @@ def node_history(client, node="", app_contains="", max_logs=400, rr_root=None):
                      "header showed LicenseFlags = \"\" (no license obtained for that "
                      "session) - if this is nonzero alongside crashes, suspect a "
                      "license not assigned/refreshed on that node before suspecting "
-                     "hardware, see {TFS- } 2026-09-04."),
+                     "hardware."),
         }
 
     return client.call(fn)

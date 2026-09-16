@@ -96,7 +96,10 @@ This is the part that saves afternoons.
 - **`node_history` / `node_triage`** answer *"is this machine actually working?"* by
   reading the retained render logs. Crucially, a node that only runs post-render
   scripts is **not** counted as rendering, because a broken node keeps doing that long
-  after it stops producing frames.
+  after it stops producing frames. They also flag an empty `LicenseFlags = ""` in a
+  Cinema 4D render log's startup header, a sign the node never obtained a license for
+  that session, which otherwise reads as a generic crash and gets misdiagnosed as a
+  hardware fault.
 
 ### Control
 
