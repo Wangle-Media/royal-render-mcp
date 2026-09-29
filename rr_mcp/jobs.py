@@ -35,16 +35,30 @@ def list_jobs(client, user="", project="", scene_contains="", status="all", limi
         total = jobs.getMaxJobs()
         matched = jobs.getMaxJobsFiltered()
         out = []
+        minimal = 0
         for i in range(min(matched, max(0, limit))):
             mi = jobs.getJobMinInfo_filterQueue(i)
             info = jobs.getJobInfo(mi.ID)
+            if info is None:
+                minimal += 1
             out.append(job_summary(info if info is not None else mi, mi))
-        return {
+        res = {
             "total_in_queue": total,
             "matched": matched,
             "returned": len(out),
+            "minimal_detail": minimal,
             "jobs": out,
         }
+        if minimal:
+            res["warning"] = (
+                f"{minimal} of {len(out)} returned jobs have no jobInfo from rrServer: "
+                "their scene/status/output fields are absent, not empty. The same gap "
+                "hides them from the server-side scene_contains filter, so a scene "
+                "search under-reports silently -- treat filtered results as a lower "
+                "bound. To enumerate exhaustively, list "
+                "<RR_ROOT>/rrJobdata/<project>/<firstChar>/ instead."
+            )
+        return res
 
     return client.call(fn)
 
@@ -59,7 +73,15 @@ def get_job(client, job_id):
             mi = jobs.getJobMinInfo_filterQueue(i)
             if _id_matches(mi.IDstr(), job_id):
                 info = jobs.getJobInfo(mi.ID)
-                return job_detail(info if info is not None else mi, mi)
+                d = job_detail(info if info is not None else mi, mi)
+                if info is None:
+                    d["warning"] = (
+                        "rrServer returned no jobInfo for this job: every field beyond "
+                        "id/user/app/project is absent, not null. Read the job's record "
+                        "under <RR_ROOT>/rrJobdata/<project>/<firstChar>/ for its scene "
+                        "path and logs."
+                    )
+                return d
         return {"error": f"No job found with id {job_id!r}"}
 
     return client.call(fn)

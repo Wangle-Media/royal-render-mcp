@@ -50,6 +50,7 @@ def job_summary(job, mininfo=None):
     full = job is not src
     d = {
         "id": _val(src, "IDstr"),
+        "detail": "full" if full else "minimal",
         "user": _val(src, "userName"),
         "app": _app_name(job) or _val(src, "renderApp"),
         "renderer": _val(job, "rendererName") or _val(src, "rendererName"),
@@ -73,7 +74,20 @@ def job_summary(job, mininfo=None):
 
 
 def job_detail(job, mininfo=None):
-    """Full view for a single job."""
+    """Full view for a single job.
+
+    CAVEAT (observed on a 570-job queue, 2026-09-29): rrServer does not return a
+    jobInfo for every job -- older/finished jobs commonly come back as min-info only.
+    Those records carry id/user/app/project and NOTHING else, and the same gap makes
+    them invisible to the server-side ``scene_contains`` filter, so a scene search
+    silently under-reports instead of erroring. Check ``detail`` before trusting a
+    null, and treat a filtered list as a lower bound, never an inventory.
+
+    To enumerate a project exhaustively, read the job-data folders instead:
+        <RR_ROOT>/rrJobdata/<project>/<firstChar>/<JOBID>_<hash>_<App>__<scene>
+    The folder name carries the job id and app, and log/*.txt inside holds the full
+    scene path. That found 69 Fusion comp jobs where ``scene_contains`` found 4.
+    """
     d = job_summary(job, mininfo)
     d.update(
         {

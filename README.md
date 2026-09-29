@@ -357,6 +357,38 @@ They run against a mocked connection layer, so no farm is needed. Several tests 
 paired with a deliberately broken partner that asserts the check actually notices: a
 check nobody has watched fail is not evidence.
 
+## Known limitation: partial job records, and why `scene_contains` under-reports
+
+rrServer does not return a `jobInfo` for every job. Older and finished jobs commonly
+come back as **min-info only**, carrying `id`, `user`, `app` and `project` and nothing
+else. Those records are now reported as `detail: "minimal"`, and `list_jobs` adds a
+`minimal_detail` count plus a `warning` when any are present. **A `null` scene means
+"not returned", not "empty" — check `detail` before drawing a conclusion.**
+
+The same gap sits underneath the server-side filter, so `scene_contains` cannot match a
+job whose scene it never received. It fails *silently*, returning a small result rather
+than an error. **Treat any filtered list as a lower bound, never an inventory.**
+
+Measured on a 570-job queue (2026-09-29): `scene_contains="fusion"` returned **4** jobs
+while the project actually had **69** Fusion comp jobs. `scene_contains` is also
+case-sensitive — `comp` matched 25 where `CMP` matched 5. The `project` filter returned
+0 for both `"The Blackout"` and `"the blackout"` on jobs whose `get_job` clearly
+reports `project: "The Blackout"`, so it appears to match some other field; prefer
+`user` + `status`, which do work.
+
+To enumerate a project exhaustively, read RR's own job-data folders instead:
+
+```
+<RR_ROOT>/rrJobdata/<project>/<firstChar>/<JOBID>_<hash>_<App>__<truncated scene>
+```
+
+The folder name carries the job id and app; `log/*.txt` inside holds the full scene
+path, so the exact scene version is recoverable. Note `<project>` is RR's own
+space-stripped name (`theblackout`), and a job submitted **without**
+`CompanyProjectName` lands in a folder named after whatever RR derived from the scene
+path — typically the client directory, which creates convincing-looking phantom
+projects.
+
 ## License
 
 MIT
