@@ -48,8 +48,12 @@ def job_summary(job, mininfo=None):
     """
     src = mininfo if mininfo is not None else job
     full = job is not src
+    numeric = _val(src, "ID")
     d = {
         "id": _val(src, "IDstr"),
+        # The unique id. Short ids derive from the submit second and collide;
+        # a string because 64-bit ints lose precision in JSON/JS clients.
+        "numeric_id": str(numeric) if numeric is not None else None,
         "detail": "full" if full else "minimal",
         "user": _val(src, "userName"),
         "app": _app_name(job) or _val(src, "renderApp"),

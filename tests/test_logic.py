@@ -432,3 +432,64 @@ def test_seq_start_zero_is_not_coerced_to_one():
                                     "seq_start": 0, "seq_end": 2})
     assert job.seqStart == 0
     assert job.seqEnd == 2
+
+
+# ------------------------------------------------- submission / id lookups (2026-12-06)
+def test_console_ids_parsed_from_job_ids_send_line():
+    """Ids come from the console line; the short id may carry a space before '_'."""
+    from rr_mcp import submit as SUB
+    out = ("...\nJob IDs send: 1877224625228559616 T54- _ch+5SC | "
+           "1877224625228559617 7CC3a_CCTuPC |\n")
+    assert SUB.parse_console_ids(out) == [
+        {"numeric_id": "1877224625228559616", "id": "T54-"},
+        {"numeric_id": "1877224625228559617", "id": "7CC3a"},
+    ]
+
+
+def test_console_ids_empty_when_no_jobs_sent():
+    """Partner: a rejected submit has no id line, so nothing may be invented."""
+    from rr_mcp import submit as SUB
+    assert SUB.parse_console_ids("No jobs send\n") == []
+    assert SUB.parse_console_ids("") == []
+
+
+def test_short_ids_are_filtered_with_a_brace_prefix():
+    """RR reads a leading '-' as an exclude operator: '-M-Sb' alone matched 1298
+    of 1299 jobs. '{' + id is literal for every short id (measured 2026-12-06)."""
+    from rr_mcp import lookup as L
+    assert L.filter_token("-M-Sb") == "{-M-Sb"
+    assert L.filter_token("{-M-Sb}") == "{-M-Sb"
+    assert L.filter_token("{QX7K }") == "{QX7K"
+    assert not L.filter_token("-M-Sb").startswith("-")
+
+
+def test_numeric_ids_are_recognised():
+    from rr_mcp import lookup as L
+    assert L.is_numeric("1881694948130685184")
+    assert not L.is_numeric("QX7K")
+    assert not L.is_numeric("12")  # too short to be an RR numeric id
+
+
+def test_numeric_id_matches_on_mi_ID_not_on_the_short_id():
+    from rr_mcp import lookup as L
+
+    class MI:
+        ID = 1881694948130685184
+        def IDstr(self):
+            return "{2B2T }"
+    assert L.matches(MI(), "1881694948130685184")
+    assert L.matches(MI(), "2B2T")
+    # Partner: same short id, different numeric id -> must NOT match.
+    assert not L.matches(MI(), "1881694948130685185")
+
+
+def test_server_process_never_loads_the_submit_library():
+    """Loading libpyRR*_submit into the server breaks every later jobModify
+    (boost-python signature clash, reproduced 2026-12-06). Only the child
+    exporter may import it."""
+    import pathlib
+    root = pathlib.Path(__file__).resolve().parents[1] / "rr_mcp"
+    offenders = [p.name for p in root.glob("*.py")
+                 if p.name not in ("rrmods.py", "xml_export.py")
+                 and "rr_submit_module" in p.read_text(encoding="utf-8")]
+    assert offenders == []

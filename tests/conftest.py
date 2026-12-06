@@ -264,7 +264,13 @@ def fake_rr(monkeypatch):
     )
     rrLib = types.SimpleNamespace(_filterIDs=FakeFilterIDs)
 
-    for mod in ("rr_mcp.jobs", "rr_mcp.diagnostics", "rr_mcp.clients", "rr_mcp.submit"):
+    # Stub at the source: rr_modules() reads this cache, so every module that
+    # calls it - including ones added later - sees the stubs.
+    from rr_mcp import rrmods
+    monkeypatch.setitem(rrmods._cache, "lib", rrLib)
+    monkeypatch.setitem(rrmods._cache, "job", rrJob)
+    for mod in ("rr_mcp.jobs", "rr_mcp.diagnostics", "rr_mcp.clients", "rr_mcp.submit",
+                "rr_mcp.lookup"):
         if mod in sys.modules:
             monkeypatch.setattr(sys.modules[mod], "rr_modules",
                                 lambda: (rrLib, rrJob), raising=False)

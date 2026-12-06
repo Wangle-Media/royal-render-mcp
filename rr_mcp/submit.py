@@ -12,26 +12,106 @@ job with production tracking and REJECT jobs without valid project metadata;
 which is exactly what a caller needs when a submission is refused.
 """
 
+import json
 import ntpath
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import time
 from datetime import datetime
 
-from .rrmods import rr_modules, rr_submit_module
+from .rrmods import rr_modules
 
 _SCRIPT_VERSION = "rrMCP 0.1.0"
 
-_CONSOLE_TIMEOUT_S = 300
+# The console runs the farm's on-submission hooks (e.g. a ShotGrid registration)
+# before it sends anything; over a VPN that alone has taken minutes. 300 s cut
+# real submissions off mid-hook. Override with RR_SUBMIT_TIMEOUT (seconds).
+_CONSOLE_TIMEOUT_S = int(os.environ.get("RR_SUBMIT_TIMEOUT") or 900)
+_EXPORT_TIMEOUT_S = 300
 
 
 def _console_path():
+    """rrSubmitterconsole to run.
+
+    ``RR_SUBMITTER_CONSOLE`` wins: point it at a LOCAL copy of the RR install
+    (e.g. a synced Dropbox folder). Run from a UNC share over a VPN the console
+    took ~4 min per submit against seconds locally.
+    """
+    override = os.environ.get("RR_SUBMITTER_CONSOLE")
+    if override:
+        return override
     rr_root = os.environ.get("RR_ROOT") or ""
     sub = {"win32": "win64", "darwin": "osx64"}.get(sys.platform, "lx64")
     exe = "rrSubmitterconsole.exe" if sys.platform == "win32" else "rrSubmitterconsole"
     return os.path.join(rr_root, "bin", sub, exe)
+
+
+def parse_console_ids(out):
+    """Job ids from the console's ``Job IDs send:`` line(s).
+
+    ``'Job IDs send: 1877224625228559616 T54- _ch+5SC | 1877... 7CC3a_CCTuPC |'``
+    -> ``[{'numeric_id': '1877224625228559616', 'id': 'T54-'}, ...]``
+
+    The numeric id is the unique one; the short id comes from the submit time, so
+    two jobs sent in the same second share it.
+    """
+    ids = []
+    for m in re.finditer(r"Job IDs send:(.*)", out or ""):
+        for entry in m.group(1).split("|"):
+            parts = entry.strip().split(None, 1)
+            if len(parts) == 2 and parts[0].isdigit():
+                short = parts[1].split("_", 1)[0].strip()
+                if short:
+                    ids.append({"numeric_id": parts[0], "id": short})
+    return ids
+
+
+def _export_xml(specs, tag):
+    """Build + export ``specs`` to an XML in a child process (see xml_export)."""
+    stamp = datetime.now().strftime("%m%d%H%M%S%f")[:-3]
+    tmp = tempfile.gettempdir()
+    spec_path = os.path.join(tmp, "rrMCP_%s_%s.json" % (tag, stamp))
+    xml_path = os.path.join(tmp, "rrMCP_%s_%s.xml" % (tag, stamp))
+    with open(spec_path, "w", encoding="utf-8") as f:
+        json.dump(specs, f)
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-m", "rr_mcp.xml_export", spec_path, xml_path],
+            capture_output=True, text=True, timeout=_EXPORT_TIMEOUT_S,
+        )
+    finally:
+        try:
+            os.remove(spec_path)
+        except OSError:
+            pass
+    if proc.returncode != 0 or not os.path.isfile(xml_path):
+        raise RuntimeError(
+            "XML export failed (exit %s): %s" % (
+                proc.returncode, ((proc.stdout or "") + (proc.stderr or ""))[-1500:]))
+    return xml_path
+
+
+def _run_console(xml_path):
+    """Hand ``xml_path`` to rrSubmitterconsole. Returns (sent, output, exit_code)."""
+    exe = _console_path()
+    if not os.path.isfile(exe):
+        raise RuntimeError(
+            "rrSubmitterconsole not found at %s (set RR_SUBMITTER_CONSOLE or "
+            "RR_ROOT to a local RR install)" % exe)
+    try:
+        proc = subprocess.run([exe, xml_path], capture_output=True, text=True,
+                              timeout=_CONSOLE_TIMEOUT_S)
+    except subprocess.TimeoutExpired as e:
+        out = (e.stdout or "") if isinstance(e.stdout, str) else ""
+        return None, out + "\n[rrMCP] console still running after %d s; it was " \
+            "killed. The job may still have been sent: check list_jobs before " \
+            "resubmitting." % _CONSOLE_TIMEOUT_S, None
+    out = (proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")
+    sent = proc.returncode == 0 and "No jobs send" not in out
+    return sent, out, proc.returncode
 
 
 def _build_job(rrJob, spec):
@@ -194,80 +274,74 @@ def submit_job(
         "wait_for_pre_ids": wait_for_pre_ids, "submitter_params": submitter_params,
     }
 
-    def fn(tcp):
-        rrLib, rrJob = rr_modules()
-        # The XML export functions only exist once the submit module has loaded.
-        rr_submit_module()
+    xml_path = _export_xml([spec], "dryrun" if dry_run else "submit")
+    if dry_run:
+        return {"status": "dry_run", "xml": xml_path}
+    return _submit_and_resolve(client, xml_path, [spec.get("scene_file")])
 
-        job = _build_job(rrJob, spec)
 
-        now = datetime.now()
-        tag = "dryrun" if dry_run else "submit"
-        xml_path = os.path.join(
-            tempfile.gettempdir(),
-            "rrMCP_%s_%s.xml" % (tag, now.strftime("%m%d%H%M%S")),
-        )
-        rrJob.exportJobAsXml_MultiStart()
-        rrJob.exportJobAsXml_MultiAdd(job, False)
-        if not rrJob.exportJobAsXml_MultiEnd(xml_path, False, False):
-            raise RuntimeError("Unable to export job as XML: " + xml_path)
+def _submit_and_resolve(client, xml_path, scenes):
+    """Run the console OUTSIDE the RR lock, then resolve the sent job ids.
 
-        if dry_run:
-            return {"status": "dry_run", "xml": xml_path}
-
-        exe = _console_path()
-        if not os.path.isfile(exe):
-            raise RuntimeError(
-                "rrSubmitterconsole not found at %s (is RR_ROOT set and the "
-                "install complete?)" % exe
-            )
-        proc = subprocess.run(
-            [exe, xml_path],
-            capture_output=True,
-            text=True,
-            timeout=_CONSOLE_TIMEOUT_S,
-        )
-        out = (proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")
-        sent = proc.returncode == 0 and "No jobs send" not in out
-        if not sent:
-            # The interesting line is usually the submitter-plugin rejection near
-            # the top (e.g. an unknown project); return a bounded tail of output.
-            result = {
-                "status": "rejected",
-                "exit_code": proc.returncode,
-                "output": out[-2000:],
-                "xml": xml_path,
-            }
-            if "Scene File does not exist" in out:
-                # The XML round-trip can collapse a UNC prefix on paths that
-                # appear in the farm's OS path-conversion config (observed:
-                # //host/share/... exported as /host/share/...). A mapped-drive
-                # path for the same location survives and is converted for the
-                # nodes by RR's own path map.
-                result["hint"] = (
-                    "If the reported path is missing its leading UNC separator, "
-                    "resubmit using the mapped-drive form of the same path (e.g. "
-                    "X:/share/...) and let RR's path conversion handle the rest."
-                )
-            return result
-        # The console's output format for sent ids is not stable enough to scrape
-        # (verified: a successful send yielded no parseable id). Look the job up
-        # on the queue instead: filter by the scene's basename and keep jobs
-        # submitted in the last few minutes. Deterministic, and it doubles as
-        # confirmation that the job actually reached the server.
-        ids = _find_recent_ids(
-            tcp, rrJob, str(spec.get("scene_file") or "").replace("\\", "/"))
-        return {
-            "status": "ok",
-            "job_ids": ids,
-            "note": ("submitted; job id(s) resolved from the queue"
-                     if ids else
-                     "submitted (console exit 0), but no matching job found on "
-                     "the queue yet - query list_jobs for the scene name"),
-            "output_tail": out[-400:],
+    The console can take minutes (submit hooks); holding the RR lock meanwhile
+    froze every other tool of this server.
+    """
+    sent, out, code = _run_console(xml_path)
+    if not sent:
+        # The interesting line is usually the submitter-plugin rejection near
+        # the top (e.g. an unknown project); return a bounded tail of output.
+        result = {
+            "status": "rejected" if sent is False else "timeout",
+            "exit_code": code,
+            "output": out[-2000:],
+            "xml": xml_path,
         }
+        if "Scene File does not exist" in out:
+            # The XML round-trip can collapse a UNC prefix on paths that
+            # appear in the farm's OS path-conversion config (observed:
+            # //host/share/... exported as /host/share/...). A mapped-drive
+            # path for the same location survives and is converted for the
+            # nodes by RR's own path map.
+            result["hint"] = (
+                "If the reported path is missing its leading UNC separator, "
+                "resubmit using the mapped-drive form of the same path (e.g. "
+                "X:/share/...) and let RR's path conversion handle the rest."
+            )
+        return result
+    ids = parse_console_ids(out)
+    note = "submitted; ids from the console's 'Job IDs send' line"
+    if not ids:
+        # Older consoles printed no id line: fall back to the queue, filtering by
+        # the scene basename and keeping recent submissions.
+        def fn(tcp):
+            _rrLib, rrJob = rr_modules()
+            found = []
+            for scene in scenes:
+                for jid in _find_recent_ids(tcp, rrJob, str(scene or "").replace("\\", "/")):
+                    if jid not in found:
+                        found.append(jid)
+            return found
+        ids = [{"id": s} for s in client.call(fn)]
+        note = ("submitted; id(s) resolved from the queue" if ids else
+                "submitted (console exit 0), but no id line and no matching job "
+                "on the queue yet - query list_jobs for the scene name")
+    return {"status": "ok", "job_ids": ids, "note": note,
+            "output_tail": out[-400:], "xml": xml_path}
 
-    return client.call(fn)
+
+def submit_xml(client, xml_path):
+    """Submit an existing RR job XML (hand-written or from a DCC submitter).
+
+    The reliable route for real jobs: the XML carries exactly what the studio's
+    submitters write (app version, GPU flags, SubmitterParameter post-script
+    toggles, per-<Job> tracking fields), and nothing is rebuilt from a spec.
+    """
+    if not os.path.isfile(xml_path):
+        return {"error": "XML not found: %s" % xml_path}
+    scenes = re.findall(r"<SceneName>\s*(.*?)\s*</SceneName>",
+                        open(xml_path, encoding="utf-8", errors="replace").read(),
+                        flags=re.I)
+    return _submit_and_resolve(client, xml_path, scenes)
 
 
 def _find_recent_ids(tcp, rrJob, scene, window_s=300, settle_tries=3):
@@ -315,47 +389,11 @@ def submit_jobs(client, jobs, dry_run=False):
     if not specs:
         return {"error": "No jobs given."}
 
-    def fn(tcp):
-        rrLib, rrJob = rr_modules()
-        rr_submit_module()
-
-        built = [_build_job(rrJob, sp) for sp in specs]
-        now = datetime.now()
-        tag = "dryrun" if dry_run else "submit"
-        xml_path = os.path.join(
-            tempfile.gettempdir(),
-            "rrMCP_multi_%s_%s.xml" % (tag, now.strftime("%m%d%H%M%S")),
-        )
-        rrJob.exportJobAsXml_MultiStart()
-        for job in built:
-            rrJob.exportJobAsXml_MultiAdd(job, False)
-        if not rrJob.exportJobAsXml_MultiEnd(xml_path, False, False):
-            raise RuntimeError("Unable to export jobs as XML: " + xml_path)
-
-        if dry_run:
-            return {"status": "dry_run", "jobs": len(built), "xml": xml_path}
-
-        exe = _console_path()
-        if not os.path.isfile(exe):
-            raise RuntimeError(
-                "rrSubmitterconsole not found at %s (is RR_ROOT set and the "
-                "install complete?)" % exe)
-        proc = subprocess.run([exe, xml_path], capture_output=True, text=True,
-                              timeout=_CONSOLE_TIMEOUT_S)
-        out = (proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")
-        if proc.returncode != 0 or "No jobs send" in out:
-            # The whole submission is rejected as a unit, so no partial chain is
-            # left half-created on the queue.
-            return {"status": "rejected", "exit_code": proc.returncode,
-                    "output": out[-2000:], "xml": xml_path}
-
-        ids = []
-        for s in specs:
-            scene = str(s.get("scene_file") or "").replace("\\", "/")
-            for jid in _find_recent_ids(tcp, rrJob, scene):
-                if jid not in ids:
-                    ids.append(jid)
-        return {"status": "ok", "jobs": len(built), "job_ids": ids,
-                "output_tail": out[-400:]}
-
-    return client.call(fn)
+    xml_path = _export_xml(specs, "multi_dryrun" if dry_run else "multi_submit")
+    if dry_run:
+        return {"status": "dry_run", "jobs": len(specs), "xml": xml_path}
+    # The whole submission is rejected as a unit, so no partial chain is left
+    # half-created on the queue.
+    res = _submit_and_resolve(client, xml_path, [s.get("scene_file") for s in specs])
+    res["jobs"] = len(specs)
+    return res

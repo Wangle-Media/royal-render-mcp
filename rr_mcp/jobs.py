@@ -4,26 +4,15 @@ import glob
 import os
 
 from .enums import DESTRUCTIVE_JOB, filter_map, job_command_map
+from . import lookup as L
 from .rrmods import rr_modules
 from .serialize import job_detail, job_summary
 
 
-def _set_filter(tcp, user="", project="", contains="", status="all", render_app=""):
-    """Apply the server-side job filter.
-
-    jobList_SetFilter4's real signature is
-    ``(user, project, renderApp, rendertype, ageHours, contains, invert, filter)``
-    - an earlier version of this function passed ``project`` into the renderApp
-    slot, so project filtering silently matched nothing. ``user`` and ``project``
-    are EXACT matches (RR-side); ``contains`` is substring word-match over the
-    scene, with include/exclude words like ``'shot34 beauty -background'``.
-    """
-    rrLib, rrJob = rr_modules()
-    fid = filter_map(rrLib).get(status, rrLib._filterIDs.isAll)
-    tcp.jobList_SetFilter4(
-        user or "", project or "", render_app or "", rrJob._renderType.stUnset, 0,
-        contains or "", False, fid,
-    )
+# Back-compat names: the logic lives in lookup.py.
+_set_filter = L.set_filter
+_id_matches = L.id_matches
+_resolve_ids = L.resolve_many
 
 
 def list_jobs(client, user="", project="", scene_contains="", status="all", limit=50):
@@ -64,61 +53,25 @@ def list_jobs(client, user="", project="", scene_contains="", status="all", limi
 
 
 def get_job(client, job_id):
-    def fn(tcp):
-        _set_filter(tcp, contains=job_id)
-        if not tcp.jobList_GetInfo():
-            raise RuntimeError("jobList_GetInfo failed: " + tcp.errorMessage())
-        jobs = tcp.jobs
-        for i in range(jobs.getMaxJobsFiltered()):
-            mi = jobs.getJobMinInfo_filterQueue(i)
-            if _id_matches(mi.IDstr(), job_id):
-                info = jobs.getJobInfo(mi.ID)
-                d = job_detail(info if info is not None else mi, mi)
-                if info is None:
-                    d["warning"] = (
-                        "rrServer returned no jobInfo for this job: every field beyond "
-                        "id/user/app/project is absent, not null. Read the job's record "
-                        "under <RR_ROOT>/rrJobdata/<project>/<firstChar>/ for its scene "
-                        "path and logs."
-                    )
-                return d
+    sid = L.short_id(client, job_id)
+    if not sid:
         return {"error": f"No job found with id {job_id!r}"}
 
+    def fn(tcp):
+        mi, info = L.find(tcp, sid, "info")
+        if mi is None:
+            return {"error": f"No job found with id {job_id!r}"}
+        d = job_detail(info if info is not None else mi, mi)
+        if info is None:
+            d["warning"] = (
+                "rrServer returned no jobInfo for this job: every field beyond "
+                "id/user/app/project is absent, not null. Read the job's record "
+                "under <RR_ROOT>/rrJobdata/<project>/<firstChar>/ for its scene "
+                "path and logs."
+            )
+        return d
+
     return client.call(fn)
-
-
-def _id_matches(idstr, wanted):
-    # Both sides are caller/network input; a None must read as "no match",
-    # not crash the query that was trying to report a job as missing.
-    if not idstr or not wanted:
-        return False
-    idstr, wanted = str(idstr), str(wanted)
-    return idstr == wanted or idstr.strip("{} ") == wanted.strip("{} ")
-
-
-def _resolve_ids(tcp, id_strs):
-    """Map RR short-id strings (e.g. '{85Ob}') to numeric IDs.
-
-    Returns ``(numeric, resolved, unresolved)``. Callers must surface
-    ``unresolved`` - acting on the subset that resolved while staying silent
-    about the rest turns a typo into a command quietly applied to fewer jobs
-    than the caller asked for.
-    """
-    numeric, resolved, unresolved = [], [], []
-    for s in id_strs:
-        found = False
-        _set_filter(tcp, contains=s)
-        if tcp.jobList_GetBasic():
-            jobs = tcp.jobs
-            for i in range(jobs.getMaxJobsFiltered()):
-                mi = jobs.getJobMinInfo_filterQueue(i)
-                if _id_matches(mi.IDstr(), s) and mi.ID not in numeric:
-                    numeric.append(mi.ID)
-                    resolved.append(mi.IDstr())
-                    found = True
-        if not found:
-            unresolved.append(s)
-    return numeric, resolved, unresolved
 
 
 def job_command(client, job_ids, action, confirm=False):
@@ -227,24 +180,18 @@ def set_job_settings(client, job_ids, priority=None, seq_start=None, seq_end=Non
 
 
 def _resolve_job_folder(tcp, job_id):
-    """Return (numeric_id, jobFilesFolderName_Resolved) for a job id string."""
-    _set_filter(tcp, contains=job_id)
-    if not tcp.jobList_GetInfo():
+    """Return (numeric_id, jobFilesFolderName_Resolved) for a SHORT id."""
+    mi, info = L.find(tcp, job_id, "info")
+    if mi is None:
         return None, None
-    jobs = tcp.jobs
-    for i in range(jobs.getMaxJobsFiltered()):
-        mi = jobs.getJobMinInfo_filterQueue(i)
-        if _id_matches(mi.IDstr(), job_id):
-            info = jobs.getJobInfo(mi.ID)
+    folder = None
+    if info is not None:
+        try:
+            v = info.jobFilesFolderName_Resolved
+            folder = v() if callable(v) else v
+        except Exception:
             folder = None
-            if info is not None:
-                try:
-                    v = info.jobFilesFolderName_Resolved
-                    folder = v() if callable(v) else v
-                except Exception:
-                    folder = None
-            return mi.ID, folder
-    return None, None
+    return mi.ID, folder
 
 
 _LOG_PATTERNS = {
@@ -266,8 +213,12 @@ def get_job_log(client, job_id, kind="post", tail=200, contains=""):
     Returns the tail of the newest matching log, optionally filtered by `contains`
     (e.g. "OIIO" to see just the previews colour/timing lines).
     """
+    sid = L.short_id(client, job_id)
+    if not sid:
+        return {"error": f"No job found with id {job_id!r}"}
+
     def fn(tcp):
-        _, folder = _resolve_job_folder(tcp, job_id)
+        _, folder = _resolve_job_folder(tcp, sid)
         if not folder:
             return {"error": f"No job / job folder for {job_id!r}"}
         rr_root = os.environ.get("RR_ROOT")

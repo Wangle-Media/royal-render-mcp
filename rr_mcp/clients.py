@@ -133,9 +133,12 @@ def client_command(client, client_names, action, confirm=False):
 
 def job_assignment(client, job_id):
     """Read back which nodes a job is actually allowed to run on."""
+    from . import lookup as L
+    sid = L.short_id(client, job_id)
+    if not sid:
+        return {"error": "No job found with id %r" % job_id}
+
     def fn(tcp):
-        rrLib, rrJob = rr_modules()
-        from .jobs import _id_matches, _set_filter
         if not tcp.clientGetList():
             raise RuntimeError("clientGetList failed: " + tcp.errorMessage())
         order = []
@@ -144,14 +147,8 @@ def job_assignment(client, job_id):
                 order.append(str(tcp.clients.at(i).name()))
             except Exception:
                 order.append("")
-        _set_filter(tcp, contains=job_id)
-        if not tcp.jobList_GetSend():
-            raise RuntimeError("jobList_GetSend failed: " + tcp.errorMessage())
-        for i in range(tcp.jobs.getMaxJobsFiltered()):
-            mi = tcp.jobs.getJobMinInfo_filterQueue(i)
-            if not _id_matches(mi.IDstr(), job_id):
-                continue
-            send = tcp.jobs.getJobSend(mi.ID)
+        mi, send = L.find(tcp, sid, "send")
+        if mi is not None:
             if send is None:
                 return {"error": "Job found but its settings were not readable; "
                                  "retry (the server serves these lazily)."}

@@ -323,6 +323,19 @@ def submit_jobs(jobs: list[dict], dry_run: bool = False) -> dict:
     return _submit.submit_jobs(get_client(), jobs, dry_run)
 
 
+@mcp.tool()
+def submit_xml(xml_path: str) -> dict:
+    """Submit an existing RR job XML through rrSubmitterconsole.
+
+    The reliable route for real jobs: a copy of the last good XML of the same kind
+    (or one written by a DCC's own RR submitter) with only the needed fields
+    changed. Runs the farm's on-submission hooks; returns job_ids as
+    [{numeric_id, id}] parsed from the console's 'Job IDs send' line. Track jobs
+    by numeric_id: short ids collide when sent in the same second.
+    """
+    return _submit.submit_xml(get_client(), xml_path)
+
+
 def selftest():
     """Connect and print farm/queue counts. Run: python -m rr_mcp --selftest"""
     import json

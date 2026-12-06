@@ -23,6 +23,7 @@ import os
 import re
 from collections import Counter, defaultdict
 
+from . import lookup as L
 from .jobs import _id_matches, _set_filter
 from .rrmods import rr_modules
 
@@ -143,15 +144,9 @@ def _machine(idx, names):
 
 
 def _resolve_job(tcp, job_id):
-    """Return the job info object for a short id, or None."""
-    _set_filter(tcp, contains=job_id)
-    if not tcp.jobList_GetInfo():
-        return None
-    for i in range(tcp.jobs.getMaxJobsFiltered()):
-        mi = tcp.jobs.getJobMinInfo_filterQueue(i)
-        if _id_matches(mi.IDstr(), job_id):
-            return tcp.jobs.getJobInfo(mi.ID)
-    return None
+    """Return the job info object for a SHORT id, or None (see lookup.short_id)."""
+    _mi, info = L.find(tcp, job_id, "info")
+    return info
 
 
 def _iter_logs(job):
@@ -173,6 +168,9 @@ def _iter_errors(job):
 # --------------------------------------------------------------------- events
 def job_events(client, job_id, limit=200, failures_only=False):
     """Ordered event timeline for one job."""
+    if job_id:
+        job_id = L.short_id(client, job_id) or job_id
+
     def fn(tcp):
         names = _client_names(tcp)
         job = _resolve_job(tcp, job_id)
@@ -225,6 +223,9 @@ def job_events(client, job_id, limit=200, failures_only=False):
 def job_diagnose(client, job_id="", project="", scene_contains="", user="",
                  status="all", limit=200, samples_per_bucket=4):
     """Classify failures across one job or a filtered set of jobs."""
+    if job_id:
+        job_id = L.short_id(client, job_id) or job_id
+
     def fn(tcp):
         names = _client_names(tcp)
         jobs = []
@@ -317,6 +318,9 @@ def job_diagnose(client, job_id="", project="", scene_contains="", user="",
 def job_frame_times(client, job_id="", project="", scene_contains="", user="",
                     status="all", limit=100):
     """Per-job average frame time and freeze events, for timeout sizing."""
+    if job_id:
+        job_id = L.short_id(client, job_id) or job_id
+
     def fn(tcp):
         names = _client_names(tcp)
         rows, freezes = [], []
