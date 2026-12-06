@@ -38,6 +38,10 @@ class FakeLogMessage:
     lResetNDeleteFrames = 9
     lSetStatePostRenderScript = 10
     lSetStateFinishedScript = 11
+    lClearErrormessagesEnable = 12
+    lReassignDeassigned = 13
+    lIgnoreWaitFor = 14
+    lDisableAbort = 15
 
 
 class FakeRRParams:
