@@ -9,6 +9,7 @@ from typing import Optional
 
 from mcp.server.fastmcp import FastMCP
 
+from . import chunks as _chunks
 from . import clients as _clients
 from . import diagnostics as _diag
 from . import jobs as _jobs
@@ -46,14 +47,15 @@ def get_job(job_id: str) -> dict:
 
 
 @mcp.tool()
-def get_job_log(job_id: str, kind: str = "post", tail: int = 200, contains: str = "") -> dict:
+def get_job_log(job_id: str, kind: str = "post", tail: int = 200, contains: str = "",
+                node: str = "") -> dict:
     """Read a job's RR render/script log (from rrJobdata\\<folder>\\log).
 
     kind: 'post' (post-render/finished scripts - includes the previews stdout),
     'render' (the per-frame render log), 'finished', or 'all'.
     Use contains to filter lines (e.g. 'OIIO' or 'ffmpeg'), tail for the last N lines.
     """
-    return _jobs.get_job_log(get_client(), job_id, kind, tail, contains)
+    return _jobs.get_job_log(get_client(), job_id, kind, tail, contains, node)
 
 
 @mcp.tool()
@@ -172,6 +174,21 @@ def build_submission(preset: str, scene_file: str, version: str = "",
         image_output=image_output, seq_start=seq_start, seq_end=seq_end,
         priority=priority,
     )
+
+
+@mcp.tool()
+def job_chunks(job_id: str, check_output: bool = True) -> dict:
+    """Per-chunk view of a running job - use this to WATCH a job, not frames_done.
+
+    For every node currently on the job: its chunk range, when it received it,
+    elapsed vs expected (job average x frames), node CPU/GPU now, frames of the
+    chunk landed in the output folder and how long ago the newest landed.
+    suspect=true when a chunk runs >2x its expected time, or the node is idle
+    (CPU+GPU <5%) with no frame for >3x the average: read that node's log with
+    get_job_log(job_id, kind='render', node=<node>) and act on it. One job-level
+    'frames rising' hides a hung chunk that blocks the end of the job.
+    """
+    return _chunks.job_chunks(get_client(), job_id, check_output)
 
 
 # ------------------------------------------------------------------------ job control

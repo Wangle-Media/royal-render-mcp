@@ -493,3 +493,35 @@ def test_server_process_never_loads_the_submit_library():
                  if p.name not in ("rrmods.py", "xml_export.py")
                  and "rr_submit_module" in p.read_text(encoding="utf-8")]
     assert offenders == []
+
+
+# ------------------------------------------------------- chunk logs / chunk view
+def test_chunk_log_names_classified_by_their_flags():
+    """Real RR 9.1 names. The old '*_R_*.txt' glob matched none of the render logs."""
+    k = J._log_kind
+    assert k("1206_14173___91_Node-A-GPU24_R.txt")[0] == "render"
+    assert k("1206_14083___81_Node-A-GPU24_A.txt") == ("render", {"A"})
+    assert k("1206_13005___67_Node-C-GPU16.txt")[0] == "render"
+    assert k("1204_13254____0_Node-B-GPU16_P_A.txt") == ("post", {"P", "A"})
+    # Partner: a post log must never be served as a render log.
+    assert not J._log_matches("1204_13254____0_Node-B-GPU16_P_A.txt", "render")
+    assert J._log_matches("1204_13254____0_Node-B-GPU16_P_A.txt", "all")
+
+
+def test_receive_event_parsed_in_job_index_units():
+    from rr_mcp import chunks as K
+    m = K._RECEIVE.match("Receives     24-32")
+    assert m and (int(m.group(1)), int(m.group(2))) == (24, 32)
+    m = K._RECEIVE.match("Receives     0-59,59")
+    assert m and (int(m.group(1)), int(m.group(2))) == (0, 59)
+    assert K._RECEIVE.match("Successful  0-59,59") is None
+
+
+def test_frame_files_counts_only_this_outputs_frames(tmp_path):
+    from rr_mcp import chunks as K
+    for name in ("shot_v001.0091.exr", "shot_v001.0092.exr", "shot_v002.0093.exr",
+                 "shot_v001.0094.exr.part", "shot_v001.95.exr"):
+        (tmp_path / name).write_bytes(b"x")
+    found = K._frame_files(str(tmp_path), "shot_v001.", ".exr", 4)
+    assert sorted(found) == [91, 92]
+    assert K._frame_files(str(tmp_path / "missing"), "a", ".exr", 4) is None

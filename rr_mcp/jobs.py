@@ -2,6 +2,7 @@
 
 import glob
 import os
+import re
 
 from .enums import DESTRUCTIVE_JOB, filter_map, job_command_map
 from . import lookup as L
@@ -194,24 +195,40 @@ def _resolve_job_folder(tcp, job_id):
     return mi.ID, folder
 
 
-_LOG_PATTERNS = {
-    "post": "*_P_*.txt",
-    "finished": "*_F_*.txt",
-    "render": "*_R_*.txt",
-    "all": "*.txt",
-}
+# Chunk log names, as written by RR 9.1 (observed 2026-12-06):
+#   <MMDD>_<HHMMs>___<startframe>_<Node>[_<FLAGS>].txt
+#   e.g. 1206_14173___91_Node-A-GPU24_R.txt   (R = rendering now)
+#        1206_14083___81_Node-A-GPU24_A.txt   (A = aborted/failed chunk)
+#        1204_13254____0_Node-B-GPU16_P_A.txt (P = post-script run)
+# The old glob '*_R_*.txt' for render logs matched none of these.
+_LOG_NAME = re.compile(r"^(\d{4})_(\d+)_+(-?\d+)_(.+?)((?:_[A-Z])*)\.txt$")
+
+
+def _log_kind(name):
+    m = _LOG_NAME.match(name)
+    flags = set((m.group(5) or "").strip("_").split("_")) - {""} if m else set()
+    if "P" in flags:
+        return "post", flags
+    if "F" in flags:
+        return "finished", flags
+    return "render", flags
+
+
+def _log_matches(name, kind):
+    return kind == "all" or _log_kind(name)[0] == kind
 
 # A render log can grow without bound; cap what one call will pull off the share.
 _LOG_MAX_BYTES = 2 * 1024 * 1024
 
 
-def get_job_log(client, job_id, kind="post", tail=200, contains=""):
+def get_job_log(client, job_id, kind="post", tail=200, contains="", node=""):
     r"""Read a job's RR render/script log from `%RR_ROOT%\rrJobdata\<folder>\log\`.
 
     kind: post (post-render/finished scripts - holds the previews stdout) |
     render (the per-frame render log) | finished | all.
     Returns the tail of the newest matching log, optionally filtered by `contains`
-    (e.g. "OIIO" to see just the previews colour/timing lines).
+    (e.g. "OIIO" to see just the previews colour/timing lines). `node` keeps only
+    that node's chunk logs (the newest is returned).
     """
     sid = L.short_id(client, job_id)
     if not sid:
@@ -225,11 +242,15 @@ def get_job_log(client, job_id, kind="post", tail=200, contains=""):
         logdir = os.path.join(rr_root, "rrJobdata", folder.strip("\\/"), "log")
         if not os.path.isdir(logdir):
             return {"error": f"No log dir: {logdir}"}
-        pat = _LOG_PATTERNS.get(kind, "*.txt")
-        files = sorted(glob.glob(os.path.join(logdir, pat)), key=os.path.getmtime)
+        files = sorted((f for f in glob.glob(os.path.join(logdir, "*.txt"))
+                        if _log_matches(os.path.basename(f), kind)), key=os.path.getmtime)
+        if node:
+            # Chunk logs carry the node name: <date>_<time>____<n>_<Node>_<kind>_<x>.txt
+            files = [f for f in files if node.casefold() in os.path.basename(f).casefold()]
         if not files:
             avail = [os.path.basename(f) for f in glob.glob(os.path.join(logdir, "*.txt"))]
-            return {"error": f"No logs matching {pat}", "logdir": logdir, "available": avail}
+            return {"error": f"No {kind!r} logs" + (f" for node {node!r}" if node else ""),
+                    "logdir": logdir, "available": avail}
         newest = files[-1]
         # Tail the file by bytes before splitting lines: render logs live on the
         # share and can be arbitrarily large, and this is a farm query tool, not
