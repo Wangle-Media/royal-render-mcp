@@ -113,6 +113,18 @@ the preempt-lower-priority flag. `client_command` enables or wakes nodes.
 **resolve the output version for you** (see below). `submit_job` sends one job;
 `submit_jobs` sends several that depend on each other.
 
+### Fusion farm caches
+
+`submit_fusion_cache(comp_path, target)` renders one node of a saved comp in the
+background, the way a Houdini file cache works. RR's Fusion job renders every
+enabled Saver of the comp it gets, so the tool writes a snapshot next to the comp
+(`_farm_<comp>__<target>_<stamp>.comp`, via `fuscript`, no Fusion GUI) in which
+only the target renders, and submits that. The snapshot sits next to the comp so
+`Comp:` paths resolve, and is unique per submit because nodes read the scene
+live. Post-render scripts are off by default (a cache is an intermediate), and
+existing frames of the range are never overwritten unless asked. Needs
+`fuscript` (`FUSION_FUSCRIPT` if not in the default install path).
+
 ---
 
 ## Dependent passes: render, then comp
@@ -215,17 +227,25 @@ Two farm behaviours worth knowing, both measured rather than assumed:
 | `node_history` | Has this node actually completed renders, and when did it last succeed? |
 | `node_triage` | All nodes ranked worst first, joining queue faults with real render outcomes |
 | `job_assignment` | Which nodes a job is allowed to run on (read-only, see the note below) |
-| `get_job_log` | The raw log; `kind`: `post` \| `render` \| `finished` \| `all`, filterable with `contains` |
+| `get_job_log` | The raw log; `kind`: `post` \| `render` \| `finished` \| `all`, filterable with `contains` and `node` |
+| `job_chunks` | Every chunk in flight: node, frames, elapsed vs expected, node CPU/GPU, frames landed; flags suspect chunks |
+| `check_output` | Frames on disk for a job or folder: missing ranges, truncated, zero-byte, md5 duplicates, strays, EXR compression |
+| `job_scripts` | A job's own pre/post/finished/preview script list and which are on (job flags do not follow the farm defaults) |
 | **Control** | |
 | `job_command` | `enable`/`disable`/`restart`/`clear_errors`/`approve`/`disapprove`, plus confirm-gated `delete`/`abort`/`reset_delete_frames` |
 | `set_job_settings` | Priority, frame range, division, `max_clients`, `abort_lower_priority` |
 | `client_command` | `enable`/`disable`/`reload_config`/`wake`, plus confirm-gated `restart_client`/`reboot`/`shutdown` |
+| `set_job_scripts` | Switch named scripts on/off on submitted jobs |
 | `rerun_scripts` | Re-run a job's `post`/`finished` scripts, e.g. to regenerate previews. Runs **all** scripts of that phase, including any publish or upload step |
 | **Submit** | |
 | `list_presets` | Available render-app presets and what each is for |
 | `build_submission` | Preset plus scene into a ready submission, resolving the output version |
 | `submit_job` | Submit one job, with tracking metadata; `dry_run` exports the XML instead |
 | `submit_jobs` | Submit several jobs together so they can depend on each other |
+| `submit_xml` | Submit an existing job XML (the reliable route for real jobs); returns numeric + short ids |
+| **Fusion** | |
+| `fusion_comp_savers` | A saved comp's Savers (also inside groups/macros), version and render range, read without Fusion |
+| `submit_fusion_cache` | Render ONE Saver/group of a comp on the farm from a snapshot comp; the open comp is untouched |
 
 > **A note on `job_assignment`.** Restricting a job to particular nodes can be read but
 > not set through this server. The library accepts the setting and reads it back in

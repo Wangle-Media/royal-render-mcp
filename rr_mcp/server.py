@@ -418,6 +418,55 @@ def submit_xml(xml_path: str) -> dict:
     return _submit.submit_xml(get_client(), xml_path)
 
 
+@mcp.tool()
+def fusion_comp_savers(comp_path: str) -> dict:
+    """List a Fusion comp's Savers (also inside groups/macros) without opening Fusion.
+
+    Returns each Saver's path (``Group.Saver`` when nested), whether it is
+    passed through, and its output filename, plus the comp's Fusion version and
+    render range. Reads the saved file: save the comp first.
+    """
+    from .fusion import cache as _fc
+    try:
+        return _fc.inspect_comp(comp_path)
+    except _fc.CacheError as e:
+        return {"error": str(e)}
+
+
+@mcp.tool()
+def submit_fusion_cache(comp_path: str, target: str, start: Optional[int] = None,
+                        end: Optional[int] = None, step: int = 1, project: str = "",
+                        user: str = "", seq: Optional[str] = None,
+                        shot: Optional[str] = None, version: Optional[str] = None,
+                        priority: Optional[int] = None, post_scripts: bool = False,
+                        keep_scripts: Optional[list[str]] = None,
+                        overwrite: bool = False, dry_run: bool = False) -> dict:
+    """Render ONE node of a SAVED Fusion comp on the farm (a farm file cache).
+
+    `target` is a Saver name, or a group/macro whose Savers all render
+    (``Group.Saver`` addresses a nested one). A snapshot comp is written next to
+    the comp (``_farm_<comp>__<target>_<stamp>.comp``) in which only the target
+    renders; the open comp is never touched, so work continues while RR renders.
+
+    Range defaults to the comp's render range; seq/shot are parsed from the comp
+    path (RR_SHOT_PATTERN), version from the Saver's ``v###``. Post-render
+    scripts (previews, tracker uploads) are OFF unless post_scripts=true or named
+    in keep_scripts. Refuses to render over existing frames of the range unless
+    overwrite=true: a cache version is written once, a change gets a new version.
+    The tracker hook rejects comps outside its project storage. dry_run returns
+    the plan and XML without writing or sending anything.
+    """
+    from .fusion import cache as _fc
+    try:
+        return _fc.submit_fusion_cache(
+            get_client(), comp_path, target, dry_run=dry_run, start=start, end=end,
+            step=step, project=project, user=user, seq=seq, shot=shot,
+            version=version, priority=priority, post_scripts=post_scripts,
+            keep_scripts=tuple(keep_scripts or ()), overwrite=overwrite)
+    except _fc.CacheError as e:
+        return {"status": "error", "error": str(e)}
+
+
 def selftest():
     """Connect and print farm/queue counts. Run: python -m rr_mcp --selftest"""
     import json

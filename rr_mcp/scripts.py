@@ -22,9 +22,14 @@ _TYPES = {0: "pre", 1: "post", 2: "finished", 3: "preview"}
 
 
 def _norm(name):
-    """'PPCreatePreviews(v2)', 'Create Previews (v2)', 'createpreviews(v2)' -> same key."""
+    """'PPCreatePreviews(v2)', 'Create Previews (v2)', 'createpreviews(v2)' -> same key.
+
+    Cut to 20 characters after the PP prefix, as RR stores them: the job lists
+    'Shotgun - Publish Sequence' as 'PPShotgun-PublishSeque'.
+    """
     s = str(name or "").replace(" ", "").casefold()
-    return s[2:] if s.startswith("pp") else s
+    s = s[2:] if s.startswith("pp") else s
+    return s[:20]
 
 
 def _entries(send):

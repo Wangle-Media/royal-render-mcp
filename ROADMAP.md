@@ -105,10 +105,23 @@ loaded; the agent can watch with the same tools in the background.
 `pre_id` / `wait_for_pre_ids`, so B starts when A finishes.
 
 **Build order.**
-1. `rr_mcp.fusion_cache`: snapshot-and-submit library (pure Python, testable
-   on a .comp file, no Fusion needed) + an MCP tool `submit_fusion_cache`.
+1. DONE 2026-12-06: `rr_mcp.fusion.cache` (snapshot via `fuscript` +
+   `snapshot.lua`, job XML, script flags, refusal rules) and MCP tools
+   `fusion_comp_savers` / `submit_fusion_cache`. Verified on the farm: a test
+   comp with three Savers (one inside a group) rendered only the target, 5/5
+   frames, no errors, no post scripts. Lessons: RR keys a script by its name
+   without spaces CUT TO 20 CHARACTERS (a full-length `PP...=0~0` is ignored);
+   the farm's tracker on-submit hook rejects scenes outside project storage.
 2. The macro + button scripts calling that library from inside Fusion.
 3. Status line, Auto source, chaining.
+
+## Next on the farm side (requested 2026-12-06)
+
+- **OCIO done properly.** One OCIO config per project for previews, nodes and
+  DCCs; previews and caches colour-managed from config, not hard-coded paths.
+- **RR update check.** Server reports 9.1.13 while the local submitter console
+  reports 9.1.16: compare installed builds against the current release, read the
+  changelog for fixes that touch what this server works around, plan the update.
 
 ## Phase 4 - Unreal Engine (MoviePipeline) integration
 

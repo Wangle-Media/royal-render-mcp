@@ -69,7 +69,13 @@ def _md5(path):
 
 def check_frames(folder, prefix, ext, start, end, step=1, padding=4,
                  hash_duplicates=True, expect_compression=""):
-    """Check frames ``<folder>/<prefix><frame:0padding><ext>`` for start..end."""
+    """Check frames ``<folder>/<prefix><frame:0padding><ext>`` for start..end.
+
+    ``ext`` may be given with or without the dot ('exr' == '.exr'); without
+    it every frame used to read as a stray and the whole range as missing.
+    """
+    if ext and not ext.startswith("."):
+        ext = "." + ext
     if not os.path.isdir(folder):
         return {"error": "Folder not found: %s" % folder}
     rx = re.compile(r"^%s(\d+)%s$" % (re.escape(prefix), re.escape(ext)), re.I)
