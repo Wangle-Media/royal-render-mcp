@@ -28,6 +28,14 @@ def client_command_map(rrLib):
         "disable": C.cDisable,
         "reload_config": C.cReloadAllConfig,
         "wake": C.cWOL,
+        # abort only this client's current render (rrControl "Abort"); the
+        # chunk goes back to the queue, the job itself is untouched.
+        "abort": C.cAbortrrControl,
+        "abort_disable": C.cAbortDisable,
+        # abort + remove this node from the job it is rendering (other jobs
+        # keep using the node) - the fix for "node fails on this job only".
+        "abort_deassign": C.cAbortNDeassign,
+        "abort_after_frame": C.cAbortAfterFrame,
         # destructive - require confirm=True
         "restart_client": C.cRestartClientExe,
         "reboot": C.cRestartMachine,

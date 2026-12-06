@@ -216,15 +216,19 @@ def set_job_settings(
     division: Optional[str] = None,
     max_clients: Optional[int] = None,
     abort_lower_priority: Optional[bool] = None,
+    required_gpu_memory_gb: Optional[int] = None,
+    required_memory_gb: Optional[int] = None,
 ) -> dict:
     """Modify settings for one or more jobs: priority, frame range, division,
+    required_gpu_memory_gb / required_memory_gb (minimum card VRAM / RAM a client
+    needs - the way to keep small GPUs off a heavy job; 0 clears),
     max_clients (the 'maximum clients at a time' cap - set 1 to keep a job on a
     single node), and abort_lower_priority ('abort jobs with lower priority'  - 
     with a high priority this PREEMPTS running lower-priority jobs on the
     clients this job can use; their in-flight frames re-render later)."""
     return _jobs.set_job_settings(
         get_client(), job_ids, priority, seq_start, seq_end, seq_step, division,
-        max_clients, abort_lower_priority,
+        max_clients, abort_lower_priority, required_gpu_memory_gb, required_memory_gb,
     )
 
 
@@ -234,6 +238,9 @@ def client_command(client_names: list[str], action: str, confirm: bool = False) 
     """Send a command to one or more render nodes.
 
     action: enable | disable | reload_config | wake
+    abort (abort this node's current render only; chunk re-queues, job untouched)
+    abort_disable (abort + disable the node) | abort_after_frame
+    abort_deassign (abort + remove this node from the job it is on; node stays on other jobs)
     Disruptive (require confirm=true): restart_client | reboot | shutdown.
     """
     return _clients.client_command(get_client(), client_names, action, confirm)

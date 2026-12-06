@@ -159,7 +159,8 @@ def job_command(client, job_ids, action, confirm=False):
 
 def set_job_settings(client, job_ids, priority=None, seq_start=None, seq_end=None,
                      seq_step=None, division=None, max_clients=None,
-                     abort_lower_priority=None):
+                     abort_lower_priority=None, required_gpu_memory_gb=None,
+                     required_memory_gb=None):
     def fn(tcp):
         rrLib, rrJob = rr_modules()
         numeric, resolved, unresolved = _resolve_ids(tcp, job_ids)
@@ -189,6 +190,18 @@ def set_job_settings(client, job_ids, priority=None, seq_start=None, seq_end=Non
             values.rrParam_Set(pid, int(max_clients))
             flags.rrParam_Set(pid, 1)
             changed["max_clients"] = max_clients
+        if required_gpu_memory_gb is not None:
+            # Minimum GPU memory a client must have to take this job. RR then
+            # excludes smaller cards by itself, which is the supported way to keep
+            # an 8 GB card off a job that needs more (client assignment itself is
+            # submit-time only). 0 clears the requirement.
+            pid = rrJob._RRParams.rrpRequiredGPUMemoryGB
+            values.rrParam_Set(pid, int(required_gpu_memory_gb)); flags.rrParam_Set(pid, 1)
+            changed["required_gpu_memory_gb"] = required_gpu_memory_gb
+        if required_memory_gb is not None:
+            pid = rrJob._RRParams.rrpRequiredMemoryGB
+            values.rrParam_Set(pid, int(required_memory_gb)); flags.rrParam_Set(pid, 1)
+            changed["required_memory_gb"] = required_memory_gb
         if abort_lower_priority is not None:
             # "Abort jobs with lower priority": boolean rrOption. Combined with a
             # high priority this PREEMPTS running lower-priority jobs on the
