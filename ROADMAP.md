@@ -51,6 +51,65 @@ operators otherwise rebuild as one-off scripts per show:
   crashing the publish step) are upstream in the farm config rather than patched
   per show.
 
+### Farm File Cache node (design, 2026-12-06)
+
+A Fusion node that works like Houdini's File Cache: drop it into the flow after
+an expensive branch, press **Render on Farm**, keep working. The farm renders
+that branch in the background; the node reads the cached frames back as they
+land and from then on the comp downstream is fast.
+
+**Form.** A macro (group) the artist adds from the Tools menu, so it lives in the
+comp, survives copy/paste and needs no plugin install on render nodes:
+
+```
+In ─┬───────────────────────────────┐
+    └─> Saver (versioned EXR, PIZ)   │
+        Loader (same path) ──> Switch(live | cache) ─> Out
+```
+
+**Controls** (macro inputs, buttons run a Python script):
+
+| Control | Does |
+|---|---|
+| Name | cache name; path = `<shot>/<task>/work/images/<shot>_<task>_<name>_v###/<same>.####.exr` |
+| Version | current cache version; **Version Up** button (`v###+1`, empty folder) |
+| Range | comp range / custom start-end-step |
+| Source | **Live** (pass input through) / **Cache** (read the Loader) / **Auto** (cache once complete) |
+| Render on Farm | snapshot + submit (below); stores job ids on the node |
+| Render Local | render this branch in the open Fusion (small caches) |
+| Status line | `farm: {+XY1a} 412/827 frames, ETA 18 min, 0 suspect` / `on disk 827/827 PIZ ok` |
+| Refresh | re-read farm job + check_output; reload the Loader |
+
+**Render on Farm, step by step.**
+1. Save the comp (the artist's file stays the one they work in).
+2. Write a **snapshot comp** next to the cache: `<cache folder>/_farm/<name>_v###.comp`,
+   in which every other Saver is passed through, this cache's Saver is on, and the
+   Switch is set to Live. The farm reads the snapshot, so the artist keeps
+   editing the real comp without changing what renders (nodes read scenes live).
+3. Submit the snapshot with `submit_xml` from the Fusion XML template: SG
+   seq/shot/project fields per job, the job's scripts as a pre-render (no
+   SG Version / review movie unless asked), comp priority, GPU-memory requirement
+   copied from the comp's needs, and the frame step equal to the inputs' step
+   (the comp-step trap).
+4. Store numeric job id + version on the node; the Loader already points at the
+   cache path, so frames appear as they land.
+5. Version the cache up only when the artist asks or re-renders, never silently:
+   a version number promises "newest".
+
+**Watching.** The status line comes from `job_chunks` + `check_output`
+(missing / truncated / duplicate frames, PIZ). Fusion has no reliable timer in
+scripts, so status refreshes on the Refresh button and when the comp is
+loaded; the agent can watch with the same tools in the background.
+
+**Chaining.** Cache B fed by cache A submits both in one XML with
+`pre_id` / `wait_for_pre_ids`, so B starts when A finishes.
+
+**Build order.**
+1. `rr_mcp.fusion_cache`: snapshot-and-submit library (pure Python, testable
+   on a .comp file, no Fusion needed) + an MCP tool `submit_fusion_cache`.
+2. The macro + button scripts calling that library from inside Fusion.
+3. Status line, Auto source, chaining.
+
 ## Phase 4 - Unreal Engine (MoviePipeline) integration
 
 - MRQ submissions: renderer `MoviePipeline`, preset paths, sequence paths, and the
