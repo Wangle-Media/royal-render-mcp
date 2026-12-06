@@ -251,7 +251,8 @@ def set_job_settings(
 
 # --------------------------------------------------------------------- client control
 @mcp.tool()
-def client_command(client_names: list[str], action: str, confirm: bool = False) -> dict:
+def client_command(client_names: list[str], action: str, confirm: bool = False,
+                   verify_s: int = 90) -> dict:
     """Send a command to one or more render nodes.
 
     action: enable | disable | reload_config | wake
@@ -259,8 +260,12 @@ def client_command(client_names: list[str], action: str, confirm: bool = False) 
     abort_disable (abort + disable the node) | abort_after_frame
     abort_deassign (abort + remove this node from the job it is on; node stays on other jobs)
     Disruptive (require confirm=true): restart_client | reboot | shutdown.
+
+    enable/disable take effect when the node next checks in (measured 10-45 s),
+    so the call polls until the node shows the new state (verify_s, default 90;
+    0 = return at once) and reports confirmed / not_confirmed per node.
     """
-    return _clients.client_command(get_client(), client_names, action, confirm)
+    return _clients.client_command(get_client(), client_names, action, confirm, verify_s)
 
 
 @mcp.tool()

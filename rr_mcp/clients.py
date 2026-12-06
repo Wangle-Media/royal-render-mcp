@@ -82,7 +82,38 @@ def _resolve_client_indices(tcp, names):
     return idx, resolved, list(wanted.values())
 
 
-def client_command(client, client_names, action, confirm=False):
+def client_command(client, client_names, action, confirm=False, verify_s=90):
+    """Send a client command. enable/disable are then CONFIRMED by polling.
+
+    Measured 2026-12-06 on an idle node: the server answers ok at once, but the
+    node shows the new state only when it next checks in - disable after
+    ~38-45 s, enable after ~10-30 s. Reading state straight after the ok made a
+    working disable look like a no-op. ``verify_s`` (0 = don't wait) polls on
+    fresh connections, releasing the RR lock between reads.
+    """
+    res = _client_command(client, client_names, action, confirm)
+    want = {"enable": True, "disable": False}.get(action.lower())
+    if want is None or not verify_s or res.get("status") not in ("ok", "partial"):
+        return res
+    import time
+    t0 = time.time()
+    pending = set(res.get("affected", []))
+    while pending and time.time() - t0 < verify_s:
+        time.sleep(5)
+        for c in list_clients(client, include_threads=False)["clients"]:
+            if c["name"] in pending and bool(c["enabled"]) == want:
+                pending.discard(c["name"])
+    res["confirmed"] = sorted(set(res.get("affected", [])) - pending)
+    res["confirmed_after_s"] = round(time.time() - t0)
+    if pending:
+        res["not_confirmed"] = sorted(pending)
+        res["note"] = ("Server accepted the command but these nodes did not show "
+                       "the new state within %d s (node offline or not polling)."
+                       % verify_s)
+    return res
+
+
+def _client_command(client, client_names, action, confirm=False):
     action = action.lower()
 
     def fn(tcp):
