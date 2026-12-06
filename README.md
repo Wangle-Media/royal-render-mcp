@@ -393,46 +393,24 @@ projects.
 
 MIT
 
-## Known limitation: `submit_job` and `set_job_settings` fail with boost-python signature errors
+## Resolved: `submit_job` / `set_job_settings` boost-python signature errors
 
-Both tools can fail with a C++ signature mismatch rather than a useful message.
-Observed live on 2026-09-30/10-01 against RR 9.1.16:
+Reproduced on 2026-12-06 (RR 9.1.13): a no-op `set_job_settings` succeeded, then
+failed with `jobModify(...) did not match C++ signature` right after
+`rr_submit_module()` loaded `libpyRR<ver>_submit` into the same process. The
+submit build registers its own `rrJ::_SettingsOnly` / `_JobSubmitter` converters
+and the core library's objects stop matching.
 
-```
-submit_job:        Python argument types in rrJob.exportJobAsXml_MultiAdd(_JobBasics, bool)
-                   did not match C++ signature:
-                   exportJobAsXml_MultiAdd(class rrJ::_JobSubmitter job, bool withSettings)
+Fix: the XML export runs in a child process (`python -m rr_mcp.xml_export`), so
+the server process never loads the submit library. A unit test fails if any
+server module calls `rr_submit_module` again.
 
-set_job_settings:  Python argument types in _rrTCP.jobModify(_rrTCP, list, _SettingsOnly, _SettingsOnly)
-                   did not match C++ signature:
-                   jobModify(class _rrTCP {lvalue} self, class boost::python::list jobID,
-                   struct rrJ::_SettingsOnly settings, struct rrJ::_SettingsOnly changeFlags)
-```
+**Submitting real jobs:** prefer `submit_xml` with a copy of the last good XML of
+the same kind (or one written by a DCC's own RR submitter). In a multi-job file
+the shot/sequence custom fields must be repeated inside every `<Job>` block — set
+once at the top, all jobs inherit the first job's identity, which silently
+mislinks every resulting ShotGrid Version to the first shot. New jobs may arrive
+`approved_main: false` and need `job_command(action="approve")`.
 
-**Unverified hypothesis — two libpyRR builds, two class registries.** `bin/win64` ships
-both `libpyRR<ver>.pyd` and `libpyRR<ver>_submit.pyd`. `rr_modules()` loads the core lib
-(via `load_rrlib`) while `rr_submit_module()` loads the submit lib (via `load_rrsubmit`).
-Each registers its *own* boost-python `_JobSubmitter` / `_SettingsOnly` types. Handing the
-core build's object to a submit-build function is then refused, and boost names the
-argument by its nearest registered type — which is exactly the `_JobBasics` in the error,
-even though `_build_job` constructs `rrJob._JobSubmitter()`.
-
-The strongest evidence is ordering: `set_job_settings(priority=50)` **succeeded** on six
-jobs, then every later call failed — the failures all came *after* the first `submit_job`
-in the same process had imported `rrSubmitLib`.
-
-If so, the fix is to take the job/settings classes from the same module that owns the
-function being called, rather than always from the cached core `rrJob`.
-
-**Not confirmed**, because the identity check could not be reproduced outside the server's
-own environment: `load_rrlib` refuses both Python 3.11 and 3.14 standalone
-(`Unable to load RR module for python version ...`) despite 3.11 being the supported
-version, so the comparison needs running inside the configured venv with its synced
-`rrbin64_py` folder.
-
-**Workaround meanwhile:** write the `RR_Job_File` XML by hand and submit it with
-`<RR_ROOT>/bin/win64/rrSubmitterconsole.exe <file.xml>`. That path is reliable. Note that
-new jobs arrive `approved_main: false` and need `job_command(action="approve")`, and that
-**in a multi-job file the shot/sequence custom fields must be repeated inside every
-`<Job>` block** — set once at the top, all jobs inherit the first job's identity, which
-silently mislinks every resulting ShotGrid Version to the first shot.
+Set `RR_SUBMITTER_CONSOLE` to a LOCAL rrSubmitterconsole when `RR_ROOT` is a
+share over a VPN (minutes per submit from the share, seconds locally).
