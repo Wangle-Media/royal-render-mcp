@@ -15,6 +15,7 @@ from . import diagnostics as _diag
 from . import jobs as _jobs
 from . import outputs as _outputs
 from . import presets as _presets
+from . import scripts as _scripts
 from . import submit as _submit
 from .rr_client import get_client
 
@@ -258,6 +259,8 @@ def set_job_settings(
     abort_lower_priority: Optional[bool] = None,
     required_gpu_memory_gb: Optional[int] = None,
     required_memory_gb: Optional[int] = None,
+    max_frame_time: Optional[int] = None,
+    no_freeze_detection: Optional[bool] = None,
 ) -> dict:
     """Modify settings for one or more jobs: priority, frame range, division,
     required_gpu_memory_gb / required_memory_gb (minimum card VRAM / RAM a client
@@ -265,11 +268,39 @@ def set_job_settings(
     max_clients (the 'maximum clients at a time' cap - set 1 to keep a job on a
     single node), and abort_lower_priority ('abort jobs with lower priority'  - 
     with a high priority this PREEMPTS running lower-priority jobs on the
-    clients this job can use; their in-flight frames re-render later)."""
+    clients this job can use; their in-flight frames re-render later).
+    max_frame_time sets RR's per-job max frame time parameter (raw RR value, 30
+    by default here) and no_freeze_detection its freeze check - the levers when
+    heavy frames keep getting killed on a live job."""
     return _jobs.set_job_settings(
         get_client(), job_ids, priority, seq_start, seq_end, seq_step, division,
         max_clients, abort_lower_priority, required_gpu_memory_gb, required_memory_gb,
+        max_frame_time, no_freeze_detection,
     )
+
+
+@mcp.tool()
+def job_scripts(job_id: str) -> dict:
+    """List a submitted job's pre/post/preview/finished scripts and which are ON.
+
+    A job's flags do NOT follow the farm-wide cfg defaults (e.g. a job can run
+    the v2 previews with Sequence Check off). Read this instead of inferring.
+    """
+    return _scripts.job_scripts(get_client(), job_id)
+
+
+@mcp.tool()
+def set_job_scripts(job_ids: list[str], enable: Optional[list[str]] = None,
+                    disable: Optional[list[str]] = None) -> dict:
+    """Switch scripts on/off on already-submitted jobs, by name as job_scripts
+    lists them ('PP' prefix, spaces and case ignored), e.g.
+    disable=['Shotgun-PublishMovie','Shotgun-PublishSeque','CreatePreviews(v2)']
+    on a test job, or enable=['CreatePreviews(v2)'], disable=['CreateCustomVideo',
+    'MP4QuickTimeBRIO'] to switch a job to the v2 previews. Only the named
+    entries change. Applies to future script runs; a script already running is
+    not stopped.
+    """
+    return _scripts.set_job_scripts(get_client(), job_ids, enable, disable)
 
 
 # --------------------------------------------------------------------- client control

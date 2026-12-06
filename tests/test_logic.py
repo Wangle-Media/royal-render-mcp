@@ -575,3 +575,18 @@ def test_check_frames_ok_on_a_clean_sequence(tmp_path):
     assert r["ok"] is True and r["missing"] == "" and r["duplicates"] == []
     r = O.check_frames(str(tmp_path), "c.", ".exr", 0, 4, expect_compression="zip")
     assert r["ok"] is False and r["compression_mismatch"]
+
+
+def test_script_names_normalise_across_spellings():
+    from rr_mcp import scripts as SC
+    assert SC._norm("PPCreatePreviews(v2)") == SC._norm("Create Previews (v2)")
+    assert SC._norm("PPShotgun-PublishMovie") == SC._norm("shotgun-publishmovie")
+    # Partner: different scripts stay different.
+    assert SC._norm("PPCreateFullVideo") != SC._norm("PPCreateSmallVideo")
+
+
+def test_set_job_scripts_refuses_contradictions():
+    from rr_mcp import scripts as SC
+    r = SC.set_job_scripts(None, ["X"], enable=["CreatePreviews(v2)"],
+                           disable=["PP Create Previews (v2)"])
+    assert "error" in r

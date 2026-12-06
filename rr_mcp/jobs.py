@@ -114,7 +114,8 @@ def job_command(client, job_ids, action, confirm=False):
 def set_job_settings(client, job_ids, priority=None, seq_start=None, seq_end=None,
                      seq_step=None, division=None, max_clients=None,
                      abort_lower_priority=None, required_gpu_memory_gb=None,
-                     required_memory_gb=None):
+                     required_memory_gb=None, max_frame_time=None,
+                     no_freeze_detection=None):
     def fn(tcp):
         rrLib, rrJob = rr_modules()
         numeric, resolved, unresolved = _resolve_ids(tcp, job_ids)
@@ -156,6 +157,17 @@ def set_job_settings(client, job_ids, priority=None, seq_start=None, seq_end=Non
             pid = rrJob._RRParams.rrpRequiredMemoryGB
             values.rrParam_Set(pid, int(required_memory_gb)); flags.rrParam_Set(pid, 1)
             changed["required_memory_gb"] = required_memory_gb
+        if max_frame_time is not None:
+            # RR's per-job "max frame time" parameter (raw value; 30 on the jobs
+            # read 2026-12-06). The lever against the time-kill watchdog on a
+            # live job, instead of resubmitting stuck frames.
+            pid = rrJob._RRParams.rrpMaxFrameTime
+            values.rrParam_Set(pid, int(max_frame_time)); flags.rrParam_Set(pid, 1)
+            changed["max_frame_time"] = max_frame_time
+        if no_freeze_detection is not None:
+            oid = rrJob._RROptions.rroNoFreezeDetection
+            values.rrOption_Set(oid, bool(no_freeze_detection)); flags.rrOption_Set(oid, True)
+            changed["no_freeze_detection"] = bool(no_freeze_detection)
         if abort_lower_priority is not None:
             # "Abort jobs with lower priority": boolean rrOption. Combined with a
             # high priority this PREEMPTS running lower-priority jobs on the
