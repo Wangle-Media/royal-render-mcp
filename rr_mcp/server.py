@@ -220,8 +220,12 @@ def check_output(job_id: str = "", folder: str = "", prefix: str = "", ext: str 
 def job_command(job_ids: list[str], action: str, confirm: bool = False) -> dict:
     """Send a command to one or more jobs.
 
-    action: enable | disable | restart | clear_errors | approve | disapprove
-    Destructive (require confirm=true): delete | abort | reset_delete_frames.
+    action: enable | disable | restart | clear_errors | clear_errors_enable |
+    approve | disapprove | ignore_wait_for | reassign_deassigned (puts back ALL
+    nodes removed from the job, incl. ones removed by hand in rrControl).
+    Destructive (require confirm=true): delete | abort | reset_delete_frames |
+    disable_abort. 'abort' alone leaves the job ENABLED and the server
+    re-dispatches it at once; to take a job out, use disable_abort.
     Without confirm, destructive actions return a preview of what would be affected.
 
     Commands are applied server-side with a propagation delay (measured ~5-10s):
@@ -326,11 +330,13 @@ def client_command(client_names: list[str], action: str, confirm: bool = False,
 def job_assignment(job_id: str) -> dict:
     """Read which render nodes a job is actually allowed to run on.
 
-    READ-ONLY by necessity, not by choice: client assignment cannot be set
-    through this server's submission path (the XML exporter drops it) and there
-    is no assignment field on the settings object that job modification accepts.
-    Use this to check what a job submitted elsewhere is restricted to; change a
-    restriction in the farm's own control application.
+    Setting an arbitrary node list is not possible through the API (checked
+    2026-12-06: no assignment field in job settings; the XML exporter drops it;
+    lDeassignClients only acts on nodes rendering the job). What does work:
+    client_command(node, 'abort_deassign') pulls one node off the job it is
+    rendering, job_command(job, 'reassign_deassigned') puts removed nodes back,
+    and set_job_settings(required_gpu_memory_gb=N) keeps small cards off.
+    Anything else: rrControl.
     """
     return _clients.job_assignment(get_client(), job_id)
 

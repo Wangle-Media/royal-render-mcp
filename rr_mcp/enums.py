@@ -11,14 +11,23 @@ def job_command_map(rrJob):
         "clear_errors": L.lClearErrormessages,
         "approve": L.lApproveMain,
         "disapprove": L.lDisApproveMain,
+        # clear the error count AND re-enable (the usual pair after a fix)
+        "clear_errors_enable": L.lClearErrormessagesEnable,
+        # put back nodes removed from this job by a client abort_deassign.
+        # Restores ALL of them, including ones removed by hand in rrControl.
+        "reassign_deassigned": L.lReassignDeassigned,
+        "ignore_wait_for": L.lIgnoreWaitFor,
         # destructive - require confirm=True
         "delete": L.lDelete,
         "abort": L.lAbort,
         "reset_delete_frames": L.lResetNDeleteFrames,
+        # take a job OUT of contention: plain abort leaves it enabled and the
+        # server re-dispatches it at once.
+        "disable_abort": L.lDisableAbort,
     }
 
 
-DESTRUCTIVE_JOB = {"delete", "abort", "reset_delete_frames"}
+DESTRUCTIVE_JOB = {"delete", "abort", "reset_delete_frames", "disable_abort"}
 
 
 def client_command_map(rrLib):
