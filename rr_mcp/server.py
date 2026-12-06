@@ -13,6 +13,7 @@ from . import chunks as _chunks
 from . import clients as _clients
 from . import diagnostics as _diag
 from . import jobs as _jobs
+from . import outputs as _outputs
 from . import presets as _presets
 from . import submit as _submit
 from .rr_client import get_client
@@ -189,6 +190,28 @@ def job_chunks(job_id: str, check_output: bool = True) -> dict:
     'frames rising' hides a hung chunk that blocks the end of the job.
     """
     return _chunks.job_chunks(get_client(), job_id, check_output)
+
+
+@mcp.tool()
+def check_output(job_id: str = "", folder: str = "", prefix: str = "", ext: str = ".exr",
+                 start: int = 0, end: int = 0, step: int = 1, padding: int = 4,
+                 hash_duplicates: bool = True, expect_compression: str = "") -> dict:
+    """Check rendered frames: missing (as ranges), truncated (<20% of median size),
+    zero-byte, duplicates (same bytes, md5-proven), stray files (.part, conflicted
+    copies) and EXR compression read from the header (sampled first/middle/last).
+
+    Give job_id to use the job's own output pattern and range, or folder + prefix +
+    ext + start/end/step/padding for any sequence (e.g. a delivery copy).
+    expect_compression='piz' flags any sampled frame that differs. ok=true only
+    when nothing is wrong. Never patch a bad frame with a copy: re-render it.
+    """
+    if job_id:
+        return _outputs.check_job_output(get_client(), job_id, hash_duplicates,
+                                         expect_compression)
+    if not folder:
+        return {"error": "Give job_id, or folder + prefix + start/end."}
+    return _outputs.check_frames(folder, prefix, ext, start, end, step, padding,
+                                 hash_duplicates, expect_compression)
 
 
 # ------------------------------------------------------------------------ job control

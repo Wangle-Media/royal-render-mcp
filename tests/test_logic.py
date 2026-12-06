@@ -525,3 +525,53 @@ def test_frame_files_counts_only_this_outputs_frames(tmp_path):
     found = K._frame_files(str(tmp_path), "shot_v001.", ".exr", 4)
     assert sorted(found) == [91, 92]
     assert K._frame_files(str(tmp_path / "missing"), "a", ".exr", 4) is None
+
+
+# --------------------------------------------------------------- output checks
+def _fake_exr(path, comp_code, payload=b""):
+    import struct
+    hdr = b"\x76\x2f\x31\x01" + b"\x02\x00\x00\x00"
+    hdr += b"compression\x00compression\x00" + struct.pack("<i", 1) + bytes([comp_code])
+    hdr += b"\x00"
+    path.write_bytes(hdr + payload)
+
+
+def test_exr_compression_read_from_header(tmp_path):
+    from rr_mcp import outputs as O
+    _fake_exr(tmp_path / "a.exr", 4)
+    _fake_exr(tmp_path / "b.exr", 3)
+    assert O.exr_compression(str(tmp_path / "a.exr")) == "piz"
+    assert O.exr_compression(str(tmp_path / "b.exr")) == "zip"
+    (tmp_path / "c.png").write_bytes(b"\x89PNG....")
+    assert O.exr_compression(str(tmp_path / "c.png")) is None
+
+
+def test_check_frames_finds_each_kind_of_bad_frame(tmp_path):
+    from rr_mcp import outputs as O
+    for f in range(1, 11):
+        _fake_exr(tmp_path / ("s_v001.%04d.exr" % f), 4, payload=bytes([f]) * 1000)
+    (tmp_path / "s_v001.0004.exr").unlink()                       # missing
+    (tmp_path / "s_v001.0005.exr").unlink()                       # missing
+    _fake_exr(tmp_path / "s_v001.0007.exr", 4, payload=b"x" * 10)  # truncated
+    (tmp_path / "s_v001.0009.exr").write_bytes(                    # copy of 8
+        (tmp_path / "s_v001.0008.exr").read_bytes())
+    (tmp_path / "s_v001.0010.exr.part").write_bytes(b"x")          # stray
+    r = O.check_frames(str(tmp_path), "s_v001.", ".exr", 1, 10, 1, 4,
+                       hash_duplicates=True, expect_compression="piz")
+    assert r["missing"] == "4-5"
+    assert [t["frame"] for t in r["truncated"]] == [7]
+    assert r["duplicates"] == [[8, 9]]
+    assert "s_v001.0010.exr.part" in r["stray_files"]
+    assert r["ok"] is False
+    # Partner: same-size frames with different bytes are NOT duplicates.
+    assert [1, 2] not in r["duplicates"]
+
+
+def test_check_frames_ok_on_a_clean_sequence(tmp_path):
+    from rr_mcp import outputs as O
+    for f in range(0, 5):
+        _fake_exr(tmp_path / ("c.%04d.exr" % f), 4, payload=bytes([f]) * 500)
+    r = O.check_frames(str(tmp_path), "c.", ".exr", 0, 4, expect_compression="piz")
+    assert r["ok"] is True and r["missing"] == "" and r["duplicates"] == []
+    r = O.check_frames(str(tmp_path), "c.", ".exr", 0, 4, expect_compression="zip")
+    assert r["ok"] is False and r["compression_mismatch"]
